@@ -111,14 +111,16 @@ enum ImmaginiAuto {
 
   /// Foto rotonda della persona, o le sue iniziali su un cerchio sfumato nei colori del marchio.
   /// Con `disponibile` aggiunge il pallino verde (libero) o grigio (occupato) in basso a destra.
-  static func avatar(_ nome: String, foto: UIImage?, lato: CGFloat, scala: CGFloat, disponibile: Bool? = nil) -> UIImage {
+  /// Con `pieno` riempie tutto il quadrato: la forma (cerchio) la applica CarPlay.
+  static func avatar(_ nome: String, foto: UIImage?, lato: CGFloat, scala: CGFloat, disponibile: Bool? = nil, pieno: Bool = false) -> UIImage {
     let formato = UIGraphicsImageRendererFormat()
     formato.scale = scala
     let r = CGRect(x: 0, y: 0, width: lato, height: lato)
     return UIGraphicsImageRenderer(size: r.size, format: formato).image { ctx in
-      let cerchio = UIBezierPath(ovalIn: r)
       ctx.cgContext.saveGState()
-      cerchio.addClip()
+      if !pieno {
+        UIBezierPath(ovalIn: r).addClip()
+      }
       if let foto {
         // Riempie il cerchio senza deformare la foto.
         let k = max(lato / foto.size.width, lato / foto.size.height)
@@ -129,11 +131,19 @@ enum ImmaginiAuto {
         let sfumatura = CGGradient(
           colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [a.cgColor, b.cgColor] as CFArray, locations: [0, 1])!
         ctx.cgContext.drawLinearGradient(sfumatura, start: .zero, end: CGPoint(x: lato, y: lato), options: [])
-        let testo = iniziali(nome) as NSString
-        let font = UIFont.systemFont(ofSize: lato * 0.38, weight: .bold)
-        let attr: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.white]
-        let dim = testo.size(withAttributes: attr)
-        testo.draw(at: CGPoint(x: (lato - dim.width) / 2, y: (lato - dim.height) / 2), withAttributes: attr)
+        if nome.contains(where: { $0.isLetter }) {
+          let testo = iniziali(nome) as NSString
+          let font = UIFont.systemFont(ofSize: lato * 0.38, weight: .bold)
+          let attr: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.white]
+          let dim = testo.size(withAttributes: attr)
+          testo.draw(at: CGPoint(x: (lato - dim.width) / 2, y: (lato - dim.height) / 2), withAttributes: attr)
+        } else {
+          // Solo un numero (nessun contatto in Odoo): la cornetta, non «1·».
+          let conf = UIImage.SymbolConfiguration(pointSize: lato * 0.36, weight: .semibold)
+          if let s = UIImage(systemName: "phone.fill", withConfiguration: conf)?.withTintColor(.white, renderingMode: .alwaysOriginal) {
+            s.draw(at: CGPoint(x: (lato - s.size.width) / 2, y: (lato - s.size.height) / 2))
+          }
+        }
       }
       ctx.cgContext.restoreGState()
       if let disponibile {
@@ -338,21 +348,30 @@ public final class CarPlayPonte: NSObject {
     let lato = latoImmagine
     let preferiti = Array(dati.preferiti.prefix(CPMaximumNumberOfGridImages))
     if !preferiti.isEmpty {
-      let immagini = preferiti.map {
-        ImmaginiAuto.avatar($0.nome, foto: $0.foto, lato: CPListImageRowItem.maximumImageSize.height, scala: scala)
-      }
+      let titolo = dati.testo("preferiti", "Preferiti")
       let riga: CPListImageRowItem
-      if #available(iOS 17.4, *) {
-        riga = CPListImageRowItem(text: dati.testo("preferiti", "Preferiti"), images: immagini, imageTitles: preferiti.map { primoNome($0.nome) })
+      if #available(iOS 26.0, *) {
+        // iOS 26: elementi rotondi disegnati da CarPlay, senza il riquadro attorno alla foto.
+        let lato = CPListImageRowItemImageGridElement.maximumImageSize.height
+        let elementi = preferiti.map {
+          CPListImageRowItemImageGridElement(
+            image: ImmaginiAuto.avatar($0.nome, foto: $0.foto, lato: lato, scala: scala, pieno: true),
+            imageShape: .circular, title: primoNome($0.nome), accessorySymbolName: nil)
+        }
+        riga = CPListImageRowItem(text: titolo, imageGridElements: elementi, allowsMultipleLines: false)
       } else {
-        riga = CPListImageRowItem(text: dati.testo("preferiti", "Preferiti"), images: immagini)
+        // Prima di iOS 26 CarPlay mette ogni immagine in un riquadro: foto a tutto riquadro.
+        let immagini = preferiti.map {
+          ImmaginiAuto.avatar($0.nome, foto: $0.foto, lato: CPListImageRowItem.maximumImageSize.height, scala: scala, pieno: true)
+        }
+        if #available(iOS 17.4, *) {
+          riga = CPListImageRowItem(text: titolo, images: immagini, imageTitles: preferiti.map { primoNome($0.nome) })
+        } else {
+          riga = CPListImageRowItem(text: titolo, images: immagini)
+        }
       }
       riga.listImageRowHandler = { [weak self] _, indice, fatto in
         if indice < preferiti.count { self?.onScelta?(preferiti[indice].numero) }
-        fatto()
-      }
-      riga.handler = { [weak self] _, fatto in
-        if let primo = preferiti.first { self?.onScelta?(primo.numero) }
         fatto()
       }
       sezioni.append(CPListSection(items: [riga]))
