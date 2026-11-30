@@ -72,6 +72,25 @@ export async function risposto(server: string, logId: string): Promise<void> {
   await rpc<Esito>(server, '/ai_telemarketing/voice/answered', { log_id: logId })
 }
 
+/**
+ * Questa chiamata in arrivo squilla ancora, o un collega l'ha gia' presa?
+ *
+ * Su iPhone l'annullamento di Twilio puo' arrivare prima dell'invito, o non
+ * arrivare: allora CallKit squilla per una chiamata che non c'e' piu'. Nel
+ * dubbio (rete, server vecchio) si risponde di si': uno squillo di troppo e'
+ * meglio di una chiamata persa.
+ */
+export async function squillaAncora(server: string, logId: string): Promise<boolean> {
+  try {
+    const r = await rpc<Esito & { ringing?: boolean }>(server, '/ai_telemarketing/voice/incoming_check', {
+      log_id: logId,
+    })
+    return !(r.status === 'success' && r.ringing === false)
+  } catch {
+    return true
+  }
+}
+
 export async function chiamataFinita(
   server: string,
   dati: { call_sid?: string; log_id?: string | null; duration: number; quality?: Qualita | null },

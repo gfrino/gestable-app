@@ -28,6 +28,8 @@ const ANTICIPO_RINNOVO_MS = 5 * 60 * 1000
 // Attese fra un tentativo e l'altro: crescono, ma non ci si arrende mai.
 const ATTESE_MS = [2_000, 5_000, 15_000, 30_000, 60_000]
 const BATTITO_MS = 5 * 60 * 1000
+// Mentre squilla, ogni quanto si chiede a Odoo se un collega ha gia' risposto.
+const CONTROLLO_SQUILLO_MS = 4_000
 
 export type Registrazione = 'spento' | 'collegamento' | 'pronto' | 'senza-push' | 'guasto'
 
@@ -111,6 +113,7 @@ export class Telefono {
   private battito: ReturnType<typeof setInterval> | null = null
   private appState: NativeEventSubscription | null = null
   private invito: CallInvite | null = null
+  private controlloSquillo: ReturnType<typeof setInterval> | null = null
   private call: Call | null = null
   private avviato = false
   private generazione = 0
@@ -213,6 +216,14 @@ export class Telefono {
           },
         })
         this.agganciaCall(viva)
+      }
+      // Un invito arrivato ad app chiusa, prima che qualcuno lo ascoltasse:
+      // senza agganciarlo nessuno chiederebbe se squilla ancora.
+      if (!viva && !this.invito) {
+        const inAttesa = [...(await this.voice.getCallInvites()).values()][0]
+        if (inAttesa) {
+          this.suInvito(inAttesa)
+        }
       }
       const audio = await this.voice.getAudioDevices()
       this.aggiorna({ audio: audio.audioDevices, audioScelto: audio.selectedDevice || null })
@@ -367,6 +378,7 @@ export class Telefono {
     })
     invito.on(CallInvite.Event.Accepted, (call: Call) => {
       this.invito = null
+      this.fermaControlloSquillo()
       this.aggiornaChiamata({ fase: 'connessa', inizio: Date.now() })
       this.agganciaCall(call)
       const logId = this.stato.chiamata?.logId
@@ -375,11 +387,58 @@ export class Telefono {
       }
     })
     const chiudi = () => {
+      if (this.invito !== invito) {
+        return
+      }
       this.invito = null
+      this.fermaControlloSquillo()
       this.aggiornaChiamata(null)
     }
     invito.on(CallInvite.Event.Rejected, chiudi)
     invito.on(CallInvite.Event.Cancelled, chiudi)
+    this.avviaControlloSquillo(invito, param.log_id || null)
+  }
+
+  /**
+   * Spegne lo squillo se un collega ha gia' risposto.
+   *
+   * Il 30.11.2026 il telefono di Rita ha continuato a suonare per una chiamata
+   * gia' presa da un altro e passata a Giacomo: l'annullamento di Twilio non
+   * era arrivato (su iPhone puo' arrivare prima dell'invito, o perdersi).
+   * Odoo invece sa chi ha risposto. Solo per le chiamate al centralino: i
+   * trasferimenti e le chiamate tra interni non hanno registro da chiedere.
+   */
+  private avviaControlloSquillo(invito: CallInvite, logId: string | null) {
+    this.fermaControlloSquillo()
+    if (!logId) {
+      return
+    }
+    const controlla = async () => {
+      const server = this.sessione?.server
+      if (!server || this.invito !== invito) {
+        this.fermaControlloSquillo()
+        return
+      }
+      const ancora = await api.squillaAncora(server, logId)
+      // La risposta puo' arrivare dopo che l'utente ha gia' risposto.
+      if (ancora || this.invito !== invito) {
+        return
+      }
+      this.fermaControlloSquillo()
+      this.invito = null
+      this.aggiornaChiamata(null)
+      // Chiude la schermata di CallKit; per Twilio la chiamata e' gia' finita.
+      invito.reject().catch(() => undefined)
+    }
+    void controlla()
+    this.controlloSquillo = setInterval(() => void controlla(), CONTROLLO_SQUILLO_MS)
+  }
+
+  private fermaControlloSquillo() {
+    if (this.controlloSquillo) {
+      clearInterval(this.controlloSquillo)
+      this.controlloSquillo = null
+    }
   }
 
   async rispondi() {
