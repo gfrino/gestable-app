@@ -64,7 +64,7 @@ module.exports = {
 
     ios: {
       bundleIdentifier: IDENTIFICATIVO,
-      buildNumber: '17',
+      buildNumber: '18',
       // La «G» di GestABLE: chiara, scura (sfondo del sistema) e tinta.
       icon: {
         light: './assets/icona-gestable.png',
@@ -91,7 +91,7 @@ module.exports = {
 
     android: {
       package: IDENTIFICATIVO,
-      versionCode: 5,
+      versionCode: 6,
       ...(firebaseAndroid ? { googleServicesFile: fileAndroid } : {}),
       adaptiveIcon: {
         backgroundColor: '#FFFFFF',

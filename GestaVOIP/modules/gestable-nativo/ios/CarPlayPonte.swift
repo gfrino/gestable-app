@@ -256,6 +256,9 @@ public final class CarPlayPonte: NSObject {
   private var agenda: CPListTemplate?
   private var messaggi: CPListTemplate?
   private var contatti: CPListTemplate?
+  /// L'elenco di un filtro aperto (Tutti, Clienti...): si aggiorna con i dati nuovi, altrimenti
+  /// restava com'era al momento dell'apertura (vuoto, se i dati non erano ancora arrivati).
+  private var elencoAperto: (template: CPListTemplate, chiave: String)?
 
   private var scala: CGFloat {
     let s = controller?.carTraitCollection.displayScale ?? 0
@@ -282,6 +285,7 @@ public final class CarPlayPonte: NSObject {
     agenda = nil
     messaggi = nil
     contatti = nil
+    elencoAperto = nil
     statoMostrato = ""
     onConnessione?(false)
   }
@@ -298,6 +302,9 @@ public final class CarPlayPonte: NSObject {
     agenda?.updateSections(sezioniAgenda())
     messaggi?.updateSections(sezioniMessaggi())
     contatti?.updateSections(sezioniContatti())
+    if let aperto = elencoAperto {
+      aperto.template.updateSections(sezioniElenco(aperto.chiave))
+    }
   }
 
   // MARK: Radice
@@ -581,20 +588,20 @@ public final class CarPlayPonte: NSObject {
   /// suo elenco; sotto, i contatti piu' frequenti per chiamarli subito.
   private func sezioniContatti() -> [CPListSection] {
     let lato = latoImmagine
-    var filtri: [(String, String, UIColor, [PersonaAuto])] = [
-      (dati.testo("tutti", "Tutti i contatti"), "person.2.fill", ColoriAuto.blu, dati.tutti),
+    var filtri: [(String, String, UIColor, String)] = [
+      (dati.testo("tutti", "Tutti i contatti"), "person.2.fill", ColoriAuto.blu, "tutti"),
     ]
     if dati.ruoli {
-      filtri.append((dati.testo("clienti", "Clienti"), "briefcase.fill", ColoriAuto.magenta, dati.clienti))
-      filtri.append((dati.testo("fornitori", "Fornitori"), "shippingbox.fill", ColoriAuto.viola, dati.fornitori))
+      filtri.append((dati.testo("clienti", "Clienti"), "briefcase.fill", ColoriAuto.magenta, "clienti"))
+      filtri.append((dati.testo("fornitori", "Fornitori"), "shippingbox.fill", ColoriAuto.viola, "fornitori"))
     }
-    filtri.append((dati.testo("colleghi", "Colleghi"), "building.2.fill", ColoriAuto.verde, dati.colleghi))
-    let righe: [CPListItem] = filtri.map { (titolo, simbolo, colore, persone) in
+    filtri.append((dati.testo("colleghi", "Colleghi"), "building.2.fill", ColoriAuto.verde, "colleghi"))
+    let righe: [CPListItem] = filtri.map { (titolo, simbolo, colore, chiave) in
       let elemento = CPListItem(
         text: titolo, detailText: nil, image: ImmaginiAuto.simbolo(simbolo, sfondo: colore, lato: lato, scala: scala),
         accessoryImage: nil, accessoryType: .disclosureIndicator)
       elemento.handler = { [weak self] _, fatto in
-        self?.apriElenco(titolo, persone)
+        self?.apriElenco(titolo, chiave)
         fatto()
       }
       return elemento
@@ -620,11 +627,25 @@ public final class CarPlayPonte: NSObject {
     return elemento
   }
 
-  /// Un filtro: i contatti in elenco (CarPlay ne mostra al massimo maximumItemCount alla guida).
-  private func apriElenco(_ titolo: String, _ persone: [PersonaAuto]) {
-    let voci = persone.prefix(CPListTemplate.maximumItemCount).map(elementoPersona)
-    let elenco = CPListTemplate(title: titolo, sections: voci.isEmpty ? [] : [CPListSection(items: Array(voci))])
+  private func persone(_ chiave: String) -> [PersonaAuto] {
+    switch chiave {
+    case "clienti": return dati.clienti
+    case "fornitori": return dati.fornitori
+    case "colleghi": return dati.colleghi
+    default: return dati.tutti
+    }
+  }
+
+  /// I contatti di un filtro (CarPlay ne mostra al massimo maximumItemCount alla guida).
+  private func sezioniElenco(_ chiave: String) -> [CPListSection] {
+    let voci = persone(chiave).prefix(CPListTemplate.maximumItemCount).map(elementoPersona)
+    return voci.isEmpty ? [] : [CPListSection(items: Array(voci))]
+  }
+
+  private func apriElenco(_ titolo: String, _ chiave: String) {
+    let elenco = CPListTemplate(title: titolo, sections: sezioniElenco(chiave))
     elenco.emptyViewTitleVariants = [dati.testo("contattiVuoti", "Nessun contatto")]
+    elencoAperto = (elenco, chiave)
     controller?.pushTemplate(elenco, animated: true, completion: nil)
   }
 
