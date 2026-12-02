@@ -159,15 +159,18 @@ function daRiga(r: Riga): Fattura {
 const DA_PAGARE = ['payment_state', 'in', ['not_paid', 'partial']]
 
 function dominio(filtro: Filtro, testo: string): unknown[] {
+  // Come Odoo: contano solo le fatture con data fino a oggi. Quelle registrate in
+  // anticipo con una data futura (es. abbonamenti dell'anno prossimo) restano in «Tutte».
+  const finoAOggi = ['invoice_date', '<=', oggi()]
   const d: unknown[] =
     filtro === 'incassare'
-      ? [['move_type', '=', 'out_invoice'], ['state', '=', 'posted'], DA_PAGARE]
+      ? [['move_type', '=', 'out_invoice'], ['state', '=', 'posted'], DA_PAGARE, finoAOggi]
       : filtro === 'scadute'
-        ? [['move_type', '=', 'out_invoice'], ['state', '=', 'posted'], DA_PAGARE, ['invoice_date_due', '<', oggi()]]
+        ? [['move_type', '=', 'out_invoice'], ['state', '=', 'posted'], DA_PAGARE, finoAOggi, ['invoice_date_due', '<', oggi()]]
         : filtro === 'bozze'
           ? [['move_type', 'in', TIPI_FATTURA], ['state', '=', 'draft']]
           : filtro === 'fornitori'
-            ? [['move_type', '=', 'in_invoice'], ['state', '=', 'posted'], DA_PAGARE]
+            ? [['move_type', '=', 'in_invoice'], ['state', '=', 'posted'], DA_PAGARE, finoAOggi]
             : [['move_type', 'in', TIPI_FATTURA]]
   const q = testo.trim()
   if (q) {
