@@ -114,8 +114,11 @@ function dataRegistro(v: VoceRegistro): Date {
   return new Date(v.create_date.replace(' ', 'T') + 'Z')
 }
 
-/** «ticinoWEB, Rita Ispan» → «Rita Ispan». */
-function nomePulito(nome: string): string {
+/** «ticinoWEB, Rita Ispan» → «Rita Ispan». Odoo a volte da' false (chat o contatto senza nome). */
+function nomePulito(nome: string | false | null | undefined): string {
+  if (typeof nome !== 'string') {
+    return ''
+  }
   const parti = nome.split(', ')
   return (parti.length > 1 ? parti[parti.length - 1] : nome).trim()
 }
@@ -334,6 +337,43 @@ function contattiAuto(ordine: number[], partner: Map<number, Partner>): PersonaA
   return fuori
 }
 
+/**
+ * Una sezione che non riesce (dati di Odoo diversi da quelli attesi) resta vuota: le altre
+ * si mostrano lo stesso. Prima un errore fermava tutto e CarPlay restava su «Caricamento».
+ */
+function sezione<T>(dove: string, fai: () => T[]): T[] {
+  try {
+    return fai()
+  } catch (e) {
+    segnalaErrore(e, `CarPlay, ${dove}`)
+    return []
+  }
+}
+
+/** Chiavi che il nativo riceve come Bool: le sole dove false e' un valore e non un campo vuoto. */
+const BOOLEANI = new Set(['voip', 'ruoli', 'gruppo', 'inCorso', 'disponibile'])
+
+/**
+ * Il nativo vuole testi dove Odoo puo' dare false o null (titolo, luogo, nome): una sola voce
+ * cosi' faceva fallire la conversione di tutto e lo schermo dell'auto non cambiava piu'.
+ */
+function pulito<T>(x: T): T {
+  if (Array.isArray(x)) {
+    return x.map(pulito) as T
+  }
+  if (x && typeof x === 'object') {
+    const fuori: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(x as Record<string, unknown>)) {
+      if (v === null || v === undefined) {
+        continue
+      }
+      fuori[k] = v === false && !BOOLEANI.has(k) ? '' : pulito(v)
+    }
+    return fuori as T
+  }
+  return x
+}
+
 // ---------------------------------------------------------------------------
 // Raccolta da Odoo
 // ---------------------------------------------------------------------------
@@ -378,41 +418,43 @@ async function raccogli(s: Sessione): Promise<DatiAuto> {
   const partner = new Map(righe.map((p) => [p.id, p]))
   const frequentiNoti = ordine.map((id) => partner.get(id)).filter((p): p is Partner => !!p)
   const elenchi = {
-    tutti: elencoFiltro(frequentiNoti, tutti, io),
-    clienti: elencoFiltro(frequentiNoti.filter((p) => p.cliente), clienti, io),
-    fornitori: elencoFiltro(frequentiNoti.filter((p) => p.fornitore), fornitori, io),
+    tutti: sezione('tutti i contatti', () => elencoFiltro(frequentiNoti, tutti, io)),
+    clienti: sezione('clienti', () => elencoFiltro(frequentiNoti.filter((p) => p.cliente), clienti, io)),
+    fornitori: sezione('fornitori', () => elencoFiltro(frequentiNoti.filter((p) => p.fornitore), fornitori, io)),
   }
   const ordineContatti = [...daRegistro, ...daAgenda, ...daChat].filter((id) => id && id !== io)
-  const colleghiSenzaVoip = interni
-    .map((id) => partner.get(id))
-    .filter((p): p is Partner => !!p && p.id !== io && !!numeroDi(p))
-    .map(persona)
+  const colleghiSenzaVoip = sezione('colleghi', () =>
+    interni
+      .map((id) => partner.get(id))
+      .filter((p): p is Partner => !!p && p.id !== io && !!numeroDi(p))
+      .map(persona),
+  )
 
   // Foto: solo quelle che compaiono sullo schermo (CarPlay ne mostra una dozzina per elenco), una volta sola.
   const conFoto = [
     ...voci.slice(0, MASSIMO).map((v) => (v.partner_id ? v.partner_id[0] : 0)),
     ...daChat,
-    ...contattiAuto(ordineContatti, partner).map((p) => p.id),
+    ...sezione('contatti frequenti', () => contattiAuto(ordineContatti, partner)).map((p) => p.id),
     ...[elenchi.tutti, elenchi.clienti, elenchi.fornitori, colleghiSenzaVoip].flatMap((l) => l.slice(0, MASSIMO).map((p) => p.id)),
   ]
   await Promise.all([caricaFoto(server, 'res.partner', conFoto), caricaFoto(server, 'res.users', team.map((c) => c.id))])
   const conLaFoto = (l: PersonaAuto[]) => l.map((p) => ({ ...p, foto: fotoDi('res.partner', p.id) }))
 
-  return {
+  return pulito({
     stato: 'pronto',
     voip,
     ruoli,
-    recenti: recenti(voci),
-    preferiti: preferiti(voci),
-    agenda: agenda(lista, partner, io),
-    chat: chat(discuss, partner),
-    colleghi: voip ? colleghiAuto(team) : conLaFoto(colleghiSenzaVoip),
-    contatti: contattiAuto(ordineContatti, partner),
-    tutti: conLaFoto(elenchi.tutti),
-    clienti: conLaFoto(elenchi.clienti),
-    fornitori: conLaFoto(elenchi.fornitori),
+    recenti: sezione('recenti', () => recenti(voci)),
+    preferiti: sezione('preferiti', () => preferiti(voci)),
+    agenda: sezione('agenda', () => agenda(lista, partner, io)),
+    chat: sezione('messaggi', () => chat(discuss, partner)),
+    colleghi: sezione('colleghi', () => (voip ? colleghiAuto(team) : conLaFoto(colleghiSenzaVoip))),
+    contatti: sezione('contatti frequenti', () => contattiAuto(ordineContatti, partner)),
+    tutti: sezione('tutti i contatti', () => conLaFoto(elenchi.tutti)),
+    clienti: sezione('clienti', () => conLaFoto(elenchi.clienti)),
+    fornitori: sezione('fornitori', () => conLaFoto(elenchi.fornitori)),
     testi: testiAuto(),
-  }
+  } as DatiAuto)
 }
 
 /** Ultimo messaggio della chat, per segnarla letta fin li'. */
@@ -456,7 +498,7 @@ export function RadiceAuto() {
       const copia = leggi<DatiAuto>(s.server, s.utente.uid, COPIA)
       if (copia?.stato === 'pronto') {
         // Una copia salvata da una versione precedente non ha i campi nuovi.
-        await aggiornaAuto({ ...vuoti('pronto'), ...copia, voip: conTelefono(s), testi: testiAuto() })
+        await aggiornaAuto(pulito({ ...vuoti('pronto'), ...copia, voip: conTelefono(s), testi: testiAuto() }))
       }
       try {
         const dati = await raccogli(s)
@@ -477,9 +519,11 @@ export function RadiceAuto() {
           fornitori: dati.fornitori.map((x) => ({ ...x, foto: '' })),
         })
       } catch (e) {
-        // Senza rete resta la copia salvata.
+        // Senza rete resta la copia salvata. Senza copia (primo collegamento a questo Odoo)
+        // si mostrano le schede vuote: «Caricamento» restava per sempre.
         if (!copia) {
           segnalaErrore(e, 'dati CarPlay')
+          await aggiornaAuto({ ...vuoti('pronto'), voip: conTelefono(s) }).catch(() => undefined)
         }
       }
     }
