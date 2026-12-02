@@ -31,6 +31,7 @@ const {
 const CARPLAY = 'com.apple.developer.carplay-communication'
 
 const DELEGATO_AUTO = `import CarPlay
+internal import EXUpdates
 internal import Expo
 internal import GestableNativo
 import React
@@ -58,11 +59,34 @@ class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
   }
 
   /// Avvia (o riusa) il runtime JS dell'app e monta il componente "GestableAuto".
-  private static func avviaJavaScript() {
+  ///
+  /// Con il telefono chiuso e' CarPlay ad avviare l'app. Se expo-updates non e' ancora partito,
+  /// il suo gestore monterebbe una vista provvisoria e poi la sostituirebbe nella finestra del
+  /// telefono, che non c'e': fatalError("Cannot find the current window.") e l'app si chiude
+  /// (GestaVOIP 1.5.0 build 16). Qui lo avviamo noi, senza delegato, e montiamo la vista quando
+  /// il JavaScript da usare e' pronto: expo-updates allora la crea subito, senza finestre.
+  private static func avviaJavaScript(tentativo: Int = 0) {
     guard radiceAuto == nil,
       let provider = UIApplication.shared.delegate as? ExpoReactNativeFactoryProvider,
       let factory = provider.reactNativeFactory
     else { return }
+    AppController.initializeWithoutStarting()
+    let aggiornamenti = AppController.sharedInstance
+    if aggiornamenti.isActiveController {
+      if !aggiornamenti.isStarted {
+        aggiornamenti.start()
+      }
+      if aggiornamenti.launchAssetUrl() == nil {
+        // Di solito pochi decimi di secondo (fallbackToCacheTimeout 0). Dopo 15 secondi si
+        // rinuncia: CarPlay resta su «Caricamento» finche' l'auto non si ricollega.
+        if tentativo < 60 {
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            avviaJavaScript(tentativo: tentativo + 1)
+          }
+        }
+        return
+      }
+    }
     radiceAuto = factory.rootViewFactory.view(withModuleName: "GestableAuto")
   }
 }
