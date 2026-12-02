@@ -391,6 +391,8 @@ function pulito<T>(x: T): T {
 
 /** Il primo errore di Odoo di questa raccolta: si scrive sotto gli elenchi vuoti, invece di tacerlo. */
 let primoErrore = ''
+/** Il passo in corso: se qualcosa si rompe fuori dalle richieste, il messaggio dice dove. */
+let passo = ''
 
 /** Una richiesta che non riesce da' il valore vuoto, ma il motivo si tiene. */
 function vuotoSe<T>(valore: T, dove: string): (e: unknown) => T {
@@ -407,6 +409,7 @@ function vuotoSe<T>(valore: T, dove: string): (e: unknown) => T {
 
 async function raccogli(s: Sessione): Promise<DatiAuto> {
   primoErrore = ''
+  passo = 'richieste'
   const { server } = s
   const uid = s.utente.uid
   const voip = conTelefono(s)
@@ -433,16 +436,19 @@ async function raccogli(s: Sessione): Promise<DatiAuto> {
   ])
 
   // Le persone da mostrare, nell'ordine in cui contano.
+  passo = 'ordine'
   const daRegistro = frequenti(voci).map(({ voce }) => (voce.partner_id ? voce.partner_id[0] : 0))
   const daAgenda = lista.flatMap((e) => e.partnerIds || [])
   const daChat = discuss.map((c) => c.partnerId || 0)
   const ordine = [...new Set([...daRegistro, ...daAgenda, ...daChat])].filter((id) => id && id !== io)
+  passo = 'contatti'
   const [righe, tutti, clienti, fornitori] = await Promise.all([
     leggiContatti(server, { ids: [...new Set([...ordine.slice(0, 80), ...interni])] }).catch(vuotoSe([] as Partner[], 'contatti')),
     leggiContatti(server, { limite: PER_FILTRO }).catch(vuotoSe([] as Partner[], 'contatti')),
     ruoli ? leggiContatti(server, { ruolo: 'clienti', limite: PER_FILTRO }).catch(vuotoSe([] as Partner[], 'clienti')) : ([] as Partner[]),
     ruoli ? leggiContatti(server, { ruolo: 'fornitori', limite: PER_FILTRO }).catch(vuotoSe([] as Partner[], 'fornitori')) : ([] as Partner[]),
   ])
+  passo = 'elenchi'
   const partner = new Map(righe.map((p) => [p.id, p]))
   const frequentiNoti = ordine.map((id) => partner.get(id)).filter((p): p is Partner => !!p)
   const elenchi = {
@@ -459,6 +465,7 @@ async function raccogli(s: Sessione): Promise<DatiAuto> {
   )
 
   // Foto: solo quelle che compaiono sullo schermo (CarPlay ne mostra una dozzina per elenco), una volta sola.
+  passo = 'foto'
   const conFoto = [
     ...voci.slice(0, MASSIMO).map((v) => (v.partner_id ? v.partner_id[0] : 0)),
     ...daChat,
@@ -466,6 +473,7 @@ async function raccogli(s: Sessione): Promise<DatiAuto> {
     ...[elenchi.tutti, elenchi.clienti, elenchi.fornitori, colleghiSenzaVoip].flatMap((l) => l.slice(0, MASSIMO).map((p) => p.id)),
   ]
   await Promise.all([caricaFoto(server, 'res.partner', conFoto), caricaFoto(server, 'res.users', team.map((c) => c.id))])
+  passo = 'schede'
   const conLaFoto = (l: PersonaAuto[]) => l.map((p) => ({ ...p, foto: fotoDi('res.partner', p.id) }))
 
   return pulito({
@@ -533,7 +541,9 @@ export function RadiceAuto() {
         if (!vivo) {
           return
         }
+        passo = 'invio'
         await aggiornaAuto(dati)
+        passo = 'copia'
         // Copia senza foto: all'avvio successivo appare subito, le foto arrivano dopo.
         scrivi(s.server, s.utente.uid, COPIA, {
           ...dati,
@@ -551,7 +561,7 @@ export function RadiceAuto() {
         // si mostrano le schede vuote: «Caricamento» restava per sempre.
         if (!copia) {
           segnalaErrore(e, 'dati CarPlay')
-          const motivo = e instanceof Error ? e.message : String(e)
+          const motivo = `passo ${passo}: ${e instanceof Error ? e.message : String(e)}`
           await aggiornaAuto({ ...vuoti('pronto'), voip: conTelefono(s), testi: testiConErrore(motivo.slice(0, 120)) }).catch(
             () => undefined,
           )
