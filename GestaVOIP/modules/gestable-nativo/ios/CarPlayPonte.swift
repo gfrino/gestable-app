@@ -59,12 +59,22 @@ struct ChatAuto {
 struct DatiAuto {
   /// "pronto", "accesso" (nessuna sessione), "bloccato" (portachiavi chiuso), "senzaTelefono".
   var stato: String
+  /// Il server ha il centralino (VOIP AI). Senza: niente scheda Telefono e le chiamate partono
+  /// dalla linea del telefono (tel:), che CarPlay mostra come una chiamata normale.
+  var voip: Bool = true
+  /// Il server distingue clienti e fornitori (Contabilita' o Fatturazione installata).
+  var ruoli: Bool = false
   var recenti: [ChiamataAuto] = []
   var preferiti: [PersonaAuto] = []
   var agenda: [GiornoAuto] = []
   var chat: [ChatAuto] = []
   var colleghi: [PersonaAuto] = []
+  /// I contatti piu' frequenti (chiamate, agenda, chat): in cima alla scheda Contatti.
   var contatti: [PersonaAuto] = []
+  /// Gli elenchi dei filtri, come nell'app: prima i frequenti, poi in ordine alfabetico.
+  var tutti: [PersonaAuto] = []
+  var clienti: [PersonaAuto] = []
+  var fornitori: [PersonaAuto] = []
   var testi: [String: String] = [:]
 
   static let vuoti = DatiAuto(stato: "attesa")
@@ -229,6 +239,8 @@ enum ImmaginiAuto {
 /// CarPlay (app di comunicazione): quattro schede native — Telefono, Agenda, Messaggi,
 /// Contatti — con i dati di Odoo. Il nativo disegna solo i template; dati e azioni passano
 /// da JS, che avvia la chiamata VoIP con CallKit (la schermata di chiamata e' quella di CarPlay).
+/// Su un Odoo senza centralino restano Agenda, Messaggi e Contatti, e si chiama dalla linea
+/// del telefono.
 /// I testi dei messaggi non si mostrano: alla guida CarPlay vieta di leggerli sullo schermo.
 public final class CarPlayPonte: NSObject {
   public static let shared = CarPlayPonte()
@@ -277,7 +289,8 @@ public final class CarPlayPonte: NSObject {
   func aggiorna(_ nuovi: DatiAuto) {
     dati = nuovi
     guard controller != nil else { return }
-    if nuovi.stato != statoMostrato || telefono == nil {
+    // Cambia la radice quando cambia lo stato o quando il centralino compare o sparisce.
+    if nuovi.stato != statoMostrato || agenda == nil || nuovi.voip != (telefono != nil) {
       mostraRadice()
       return
     }
@@ -312,7 +325,7 @@ public final class CarPlayPonte: NSObject {
       controller.setRootTemplate(lista, animated: false, completion: nil)
       return
     }
-    let t = CPListTemplate(title: dati.testo("telefono", "Telefono"), sections: sezioniTelefono())
+    let t = CPListTemplate(title: dati.testo("telefono", "Telefono"), sections: dati.voip ? sezioniTelefono() : [])
     t.tabTitle = dati.testo("telefono", "Telefono")
     t.tabImage = UIImage(systemName: "phone.fill")
     t.emptyViewTitleVariants = [dati.testo("vuoto", "Nessuna chiamata")]
@@ -328,12 +341,14 @@ public final class CarPlayPonte: NSObject {
     c.tabTitle = dati.testo("contatti", "Contatti")
     c.tabImage = UIImage(systemName: "person.crop.circle.fill")
     c.emptyViewTitleVariants = [dati.testo("contattiVuoti", "Nessun contatto")]
-    telefono = t
+    telefono = dati.voip ? t : nil
     agenda = a
     messaggi = m
     contatti = c
     aggiornaContatoreMessaggi()
-    controller.setRootTemplate(CPTabBarTemplate(templates: [t, a, m, c]), animated: false, completion: nil)
+    // Senza centralino la scheda Telefono (preferiti e registro delle chiamate di Odoo) sarebbe vuota.
+    let schede: [CPTemplate] = dati.voip ? [t, a, m, c] : [a, m, c]
+    controller.setRootTemplate(CPTabBarTemplate(templates: schede), animated: false, completion: nil)
   }
 
   private func aggiornaContatoreMessaggi() {
@@ -371,7 +386,7 @@ public final class CarPlayPonte: NSObject {
         }
       }
       riga.listImageRowHandler = { [weak self] _, indice, fatto in
-        if indice < preferiti.count { self?.onScelta?(preferiti[indice].numero) }
+        if indice < preferiti.count { self?.chiama(preferiti[indice].numero) }
         fatto()
       }
       sezioni.append(CPListSection(items: [riga]))
@@ -390,7 +405,7 @@ public final class CarPlayPonte: NSObject {
         elemento.setAccessoryImage(ImmaginiAuto.sistema("phone.arrow.up.right.fill", colore: ColoriAuto.verde))
       }
       elemento.handler = { [weak self] _, fatto in
-        self?.onScelta?(c.numero)
+        self?.chiama(c.numero)
         fatto()
       }
       return elemento
@@ -449,14 +464,14 @@ public final class CarPlayPonte: NSObject {
         text: String(format: dati.testo("chiamaNome", "Chiama %@"), a.chiamaNome), detailText: a.numero,
         image: ImmaginiAuto.simbolo("phone.fill", sfondo: ColoriAuto.verde, lato: lato, scala: scala))
       chiama.handler = { [weak self] _, fatto in
-        self?.onScelta?(a.numero)
+        self?.chiama(a.numero)
         fatto()
       }
       azioni.append(chiama)
     }
     if !a.luogo.isEmpty, !a.luogo.lowercased().hasPrefix("http") {
       let vai = CPListItem(
-        text: dati.testo("indicazioni", "Indicazioni"), detailText: dati.testo("indicazioniApri", "Apri in Mappe"),
+        text: dati.testo("indicazioni", "Indicazioni"), detailText: nomeMappe(),
         image: ImmaginiAuto.simbolo("car.fill", sfondo: ColoriAuto.blu, lato: lato, scala: scala))
       vai.handler = { [weak self] _, fatto in
         self?.apriMappe(a.luogo)
@@ -469,11 +484,49 @@ public final class CarPlayPonte: NSObject {
     controller?.pushTemplate(CPListTemplate(title: a.titolo, sections: sezioni), animated: true, completion: nil)
   }
 
+  /// Google Maps se e' installato (su CarPlay si apre la sua app per l'auto), altrimenti Mappe di Apple.
+  private func urlGoogleMaps(_ indirizzo: String) -> URL? {
+    var c = URLComponents(string: "comgooglemaps://")!
+    c.queryItems = [URLQueryItem(name: "daddr", value: indirizzo), URLQueryItem(name: "directionsmode", value: "driving")]
+    guard let url = c.url, UIApplication.shared.canOpenURL(url) else { return nil }
+    return url
+  }
+
+  private func nomeMappe() -> String {
+    return urlGoogleMaps("x") != nil
+      ? dati.testo("indicazioniGoogle", "Apri in Google Maps")
+      : dati.testo("indicazioniApri", "Apri in Mappe")
+  }
+
   private func apriMappe(_ indirizzo: String) {
+    if let google = urlGoogleMaps(indirizzo) {
+      scena?.open(google, options: nil, completionHandler: nil)
+      return
+    }
     var c = URLComponents(string: "maps://")!
     c.queryItems = [URLQueryItem(name: "daddr", value: indirizzo)]
     guard let url = c.url else { return }
     scena?.open(url, options: nil, completionHandler: nil)
+  }
+
+  // MARK: Chiamate
+
+  /// Con il centralino la chiamata e' VoIP (JS, CallKit). Senza, parte dalla linea del telefono:
+  /// sul display dell'auto compare la chiamata normale dell'iPhone.
+  private func chiama(_ numero: String) {
+    if dati.voip {
+      onScelta?(numero)
+      return
+    }
+    let cifre = numero.filter { $0.isNumber || $0 == "+" || $0 == "*" || $0 == "#" }
+    guard !cifre.isEmpty, let url = URL(string: "tel:\(cifre)") else { return }
+    guard let scena else {
+      UIApplication.shared.open(url)
+      return
+    }
+    scena.open(url, options: nil) { riuscito in
+      if !riuscito { UIApplication.shared.open(url) }
+    }
   }
 
   // MARK: Messaggi
@@ -504,7 +557,7 @@ public final class CarPlayPonte: NSObject {
     if !chat.numero.isEmpty {
       azioni.append(CPAlertAction(title: String(format: dati.testo("chiamaNome", "Chiama %@"), primoNome(chat.nome)), style: .default) { [weak self] _ in
         self?.controller?.dismissTemplate(animated: true, completion: nil)
-        self?.onScelta?(chat.numero)
+        self?.chiama(chat.numero)
       })
     }
     if chat.nonLetti > 0 {
@@ -524,30 +577,55 @@ public final class CarPlayPonte: NSObject {
 
   // MARK: Contatti
 
+  /// Come nell'app: Tutti, Clienti, Fornitori (se Odoo li distingue) e Colleghi, ognuno con il
+  /// suo elenco; sotto, i contatti piu' frequenti per chiamarli subito.
   private func sezioniContatti() -> [CPListSection] {
     let lato = latoImmagine
-    var restano = CPListTemplate.maximumItemCount
-    var sezioni: [CPListSection] = []
-    let gruppi: [(String, [PersonaAuto])] = [
-      (dati.testo("colleghi", "Colleghi"), dati.colleghi),
-      (dati.testo("frequenti", "Contatti frequenti"), dati.contatti),
+    var filtri: [(String, String, UIColor, [PersonaAuto])] = [
+      (dati.testo("tutti", "Tutti i contatti"), "person.2.fill", ColoriAuto.blu, dati.tutti),
     ]
-    for (titolo, persone) in gruppi where !persone.isEmpty && restano > 0 {
-      let voci: [CPListItem] = persone.prefix(restano).map { p in
-        let elemento = CPListItem(
-          text: p.nome, detailText: p.sottotitolo,
-          image: ImmaginiAuto.avatar(p.nome, foto: p.foto, lato: lato, scala: scala, disponibile: p.disponibile),
-          accessoryImage: nil, accessoryType: .disclosureIndicator)
-        elemento.handler = { [weak self] _, fatto in
-          self?.apriPersona(p)
-          fatto()
-        }
-        return elemento
+    if dati.ruoli {
+      filtri.append((dati.testo("clienti", "Clienti"), "briefcase.fill", ColoriAuto.magenta, dati.clienti))
+      filtri.append((dati.testo("fornitori", "Fornitori"), "shippingbox.fill", ColoriAuto.viola, dati.fornitori))
+    }
+    filtri.append((dati.testo("colleghi", "Colleghi"), "building.2.fill", ColoriAuto.verde, dati.colleghi))
+    let righe: [CPListItem] = filtri.map { (titolo, simbolo, colore, persone) in
+      let elemento = CPListItem(
+        text: titolo, detailText: nil, image: ImmaginiAuto.simbolo(simbolo, sfondo: colore, lato: lato, scala: scala),
+        accessoryImage: nil, accessoryType: .disclosureIndicator)
+      elemento.handler = { [weak self] _, fatto in
+        self?.apriElenco(titolo, persone)
+        fatto()
       }
-      restano -= voci.count
-      sezioni.append(CPListSection(items: voci, header: titolo, sectionIndexTitle: nil))
+      return elemento
+    }
+    var sezioni = [CPListSection(items: righe)]
+    let restano = CPListTemplate.maximumItemCount - righe.count
+    let frequenti = dati.contatti.prefix(max(0, restano)).map(elementoPersona)
+    if !frequenti.isEmpty {
+      sezioni.append(CPListSection(items: Array(frequenti), header: dati.testo("frequenti", "Contatti frequenti"), sectionIndexTitle: nil))
     }
     return sezioni
+  }
+
+  private func elementoPersona(_ p: PersonaAuto) -> CPListItem {
+    let elemento = CPListItem(
+      text: p.nome, detailText: p.sottotitolo,
+      image: ImmaginiAuto.avatar(p.nome, foto: p.foto, lato: latoImmagine, scala: scala, disponibile: p.disponibile),
+      accessoryImage: nil, accessoryType: .disclosureIndicator)
+    elemento.handler = { [weak self] _, fatto in
+      self?.apriPersona(p)
+      fatto()
+    }
+    return elemento
+  }
+
+  /// Un filtro: i contatti in elenco (CarPlay ne mostra al massimo maximumItemCount alla guida).
+  private func apriElenco(_ titolo: String, _ persone: [PersonaAuto]) {
+    let voci = persone.prefix(CPListTemplate.maximumItemCount).map(elementoPersona)
+    let elenco = CPListTemplate(title: titolo, sections: voci.isEmpty ? [] : [CPListSection(items: Array(voci))])
+    elenco.emptyViewTitleVariants = [dati.testo("contattiVuoti", "Nessun contatto")]
+    controller?.pushTemplate(elenco, animated: true, completion: nil)
   }
 
   private func apriPersona(_ p: PersonaAuto) {
@@ -556,7 +634,7 @@ public final class CarPlayPonte: NSObject {
     contatto.informativeText = p.dettaglio
     var azioni: [CPButton] = []
     if !p.numero.isEmpty {
-      azioni.append(CPContactCallButton { [weak self] _ in self?.onScelta?(p.numero) })
+      azioni.append(CPContactCallButton { [weak self] _ in self?.chiama(p.numero) })
     }
     if !p.indirizzo.isEmpty {
       azioni.append(CPContactDirectionsButton { [weak self] _ in self?.apriMappe(p.indirizzo) })

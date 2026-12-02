@@ -7,10 +7,12 @@
  * - Telefono: preferiti (i numeri piu' chiamati, con la foto) e chiamate recenti;
  * - Agenda: gli appuntamenti di oggi e domani, con «Chiama» e «Indicazioni»;
  * - Messaggi: le chat di Discuss con i non letti (i testi non si mostrano alla guida);
- * - Contatti: i colleghi con l'interno e i contatti frequenti.
+ * - Contatti: come nell'app, Tutti / Clienti / Fornitori / Colleghi, e i frequenti.
  *
  * Prima manda la copia salvata sul telefono, poi quella aggiornata. Un tocco
  * su un nome avvia la chiamata VoIP: CallKit la mostra sulla schermata di CarPlay.
+ * Su un Odoo senza centralino (VOIP AI) non c'e' la scheda Telefono e si chiama
+ * dalla linea del telefono (il nativo apre tel:): i colleghi sul loro cellulare.
  */
 
 import { useEffect } from 'react'
@@ -18,6 +20,7 @@ import { caricaLingua, loc, t, tn } from '../i18n'
 import { leggi, scrivi } from '../odoo/archivio'
 import { eventi, giornoEsteso, oraBreve, type Evento } from '../odoo/calendario'
 import { callKw } from '../odoo/client'
+import { contattiAuto as leggiContatti, haClientiFornitori, type ContattoAuto } from '../odoo/contatti'
 import { conversazioni, mioPartner, segnaLetta, type Conversazione } from '../odoo/lavoro'
 import { conTelefono, leggiSessione, type Sessione } from '../odoo/sessione'
 import { segnalaErrore } from '../ui/crash'
@@ -37,23 +40,14 @@ import {
 
 const OGNI_MS = 60_000
 const MASSIMO = 12
+/** Quanti contatti per filtro: CarPlay ne mostra meno alla guida (maximumItemCount), il resto non costa. */
+const PER_FILTRO = 40
 const PREFERITI = 6
 const COPIA = 'auto'
 const MAGENTA = '#B33A7E'
 const BLU = '#0F7AB6'
 
-type M2o = [number, string] | false
-type Partner = {
-  id: number
-  name: string
-  function: string | false
-  parent_id: M2o
-  phone: string | false
-  mobile: string | false
-  street: string | false
-  zip: string | false
-  city: string | false
-}
+type Partner = ContattoAuto
 
 /** Le foto non cambiano spesso: una volta per persona finche' l'auto resta collegata. */
 const foto = new Map<string, string>()
@@ -88,6 +82,7 @@ function testiAuto(): Record<string, string> {
     'telefono', 'agenda', 'messaggi', 'contatti', 'preferiti', 'recenti', 'vuoto', 'agendaVuota', 'messaggiVuoti',
     'contattiVuoti', 'inCorso', 'chiamaNome', 'indicazioni', 'indicazioniApri', 'segnaLetta', 'chiudi', 'nonLettiGuida',
     'nessunNuovo', 'colleghi', 'accedi', 'bloccatoTitolo', 'bloccato', 'senzaTelefono', 'caricamento',
+    'indicazioniGoogle', 'tutti', 'clienti', 'fornitori',
   ]
   const testi: Record<string, string> = Object.fromEntries(chiavi.map((k) => [k, t(`auto.${k}`)]))
   testi.frequenti = t('auto.contattiFrequenti')
@@ -95,7 +90,10 @@ function testiAuto(): Record<string, string> {
 }
 
 function vuoti(stato: StatoAuto): DatiAuto {
-  return { stato, recenti: [], preferiti: [], agenda: [], chat: [], colleghi: [], contatti: [], testi: testiAuto() }
+  return {
+    stato, voip: true, ruoli: false, recenti: [], preferiti: [], agenda: [], chat: [], colleghi: [], contatti: [],
+    tutti: [], clienti: [], fornitori: [], testi: testiAuto(),
+  }
 }
 
 function ora(d: Date): string {
@@ -131,6 +129,48 @@ function indirizzoDi(p: Partner | undefined): string {
     return ''
   }
   return [p.street, [p.zip, p.city].filter(Boolean).join(' ')].filter(Boolean).join(', ')
+}
+
+/** Un contatto come riga di CarPlay: chi e', dove lavora, il numero e l'indirizzo per le indicazioni. */
+function persona(p: Partner): PersonaAuto {
+  const azienda = p.parent_id ? p.parent_id[1] : ''
+  return {
+    id: p.id,
+    nome: nomePulito(p.name),
+    sottotitolo: [p.function || '', azienda].filter(Boolean).join(' · ') || numeroDi(p) || indirizzoDi(p),
+    dettaglio: [numeroDi(p), indirizzoDi(p)].filter(Boolean).join(' · '),
+    numero: numeroDi(p),
+    indirizzo: indirizzoDi(p),
+    foto: fotoDi('res.partner', p.id),
+  }
+}
+
+/** Un filtro: prima chi si sente di piu' (in quell'ordine), poi gli altri in ordine alfabetico. */
+function elencoFiltro(frequenti: Partner[], alfabetico: Partner[], io: number): PersonaAuto[] {
+  const visti = new Set<number>([io])
+  const fuori: PersonaAuto[] = []
+  for (const p of [...frequenti, ...alfabetico]) {
+    if (visti.has(p.id) || (!numeroDi(p) && !indirizzoDi(p))) {
+      continue
+    }
+    visti.add(p.id)
+    fuori.push(persona(p))
+    if (fuori.length >= PER_FILTRO) {
+      break
+    }
+  }
+  return fuori
+}
+
+/** Senza centralino i colleghi sono gli utenti interni di Odoo, da chiamare sul cellulare. */
+async function utentiInterni(server: string): Promise<number[]> {
+  const r = await callKw<{ partner_id: [number, string] | false }[]>(server, 'res.users', 'search_read', [], {
+    domain: [['share', '=', false]],
+    fields: ['partner_id'],
+    order: 'name asc',
+    limit: 80,
+  })
+  return r.map((u) => (u.partner_id ? u.partner_id[0] : 0)).filter(Boolean)
 }
 
 function persa(v: VoceRegistro): boolean {
@@ -276,7 +316,7 @@ function colleghiAuto(lista: Collega[]): PersonaAuto[] {
     }))
 }
 
-/** Chi si chiama di piu' e chi si incontra oggi e domani. */
+/** Chi si chiama di piu', chi si incontra oggi e domani e con chi si scrive. */
 function contattiAuto(ordine: number[], partner: Map<number, Partner>): PersonaAuto[] {
   const visti = new Set<number>()
   const fuori: PersonaAuto[] = []
@@ -286,16 +326,7 @@ function contattiAuto(ordine: number[], partner: Map<number, Partner>): PersonaA
       continue
     }
     visti.add(id)
-    const azienda = p.parent_id ? p.parent_id[1] : ''
-    fuori.push({
-      id,
-      nome: nomePulito(p.name),
-      sottotitolo: [p.function || '', azienda].filter(Boolean).join(' · ') || numeroDi(p),
-      dettaglio: numeroDi(p),
-      numero: numeroDi(p),
-      indirizzo: indirizzoDi(p),
-      foto: fotoDi('res.partner', id),
-    })
+    fuori.push(persona(p))
     if (fuori.length >= MASSIMO) {
       break
     }
@@ -310,53 +341,76 @@ function contattiAuto(ordine: number[], partner: Map<number, Partner>): PersonaA
 async function raccogli(s: Sessione): Promise<DatiAuto> {
   const { server } = s
   const uid = s.utente.uid
+  const voip = conTelefono(s)
   const oggi = new Date()
   oggi.setHours(0, 0, 0, 0)
   const dopodomani = new Date(oggi.getTime() + 2 * 86_400_000)
-  const [voci, lista, discuss, team, io] = await Promise.all([
-    registroChiamate(server, uid).then(
-      (v) => {
-        scrivi(server, uid, 'recenti', v)
-        return v
-      },
-      () => leggi<VoceRegistro[]>(server, uid, 'recenti') || [],
-    ),
+  const [voci, lista, discuss, team, io, interni, ruoli] = await Promise.all([
+    // Registro delle chiamate e colleghi con l'interno esistono solo con il centralino.
+    voip
+      ? registroChiamate(server, uid).then(
+          (v) => {
+            scrivi(server, uid, 'recenti', v)
+            return v
+          },
+          () => leggi<VoceRegistro[]>(server, uid, 'recenti') || [],
+        )
+      : ([] as VoceRegistro[]),
     eventi(server, uid, oggi, dopodomani).catch(() => [] as Evento[]),
     conversazioni(server, uid).catch(() => [] as Conversazione[]),
-    colleghi(server).catch(() => [] as Collega[]),
+    voip ? colleghi(server).catch(() => [] as Collega[]) : ([] as Collega[]),
     mioPartner(server, uid).catch(() => 0),
+    voip ? ([] as number[]) : utentiInterni(server).catch(() => [] as number[]),
+    haClientiFornitori(server).catch(() => false),
   ])
 
   // Le persone da mostrare, nell'ordine in cui contano.
   const daRegistro = frequenti(voci).map(({ voce }) => (voce.partner_id ? voce.partner_id[0] : 0))
   const daAgenda = lista.flatMap((e) => e.partnerIds || [])
   const daChat = discuss.map((c) => c.partnerId || 0)
-  const ids = [...new Set([...daRegistro, ...daAgenda, ...daChat])].filter((id) => id && id !== io).slice(0, 80)
-  const righe = ids.length
-    ? await callKw<Partner[]>(server, 'res.partner', 'read', [
-        ids,
-        ['name', 'function', 'parent_id', 'phone', 'mobile', 'street', 'zip', 'city'],
-      ]).catch(() => [] as Partner[])
-    : []
+  const ordine = [...new Set([...daRegistro, ...daAgenda, ...daChat])].filter((id) => id && id !== io)
+  const [righe, tutti, clienti, fornitori] = await Promise.all([
+    leggiContatti(server, { ids: [...new Set([...ordine.slice(0, 80), ...interni])] }).catch(() => [] as Partner[]),
+    leggiContatti(server, { limite: PER_FILTRO }).catch(() => [] as Partner[]),
+    ruoli ? leggiContatti(server, { ruolo: 'clienti', limite: PER_FILTRO }).catch(() => [] as Partner[]) : ([] as Partner[]),
+    ruoli ? leggiContatti(server, { ruolo: 'fornitori', limite: PER_FILTRO }).catch(() => [] as Partner[]) : ([] as Partner[]),
+  ])
   const partner = new Map(righe.map((p) => [p.id, p]))
-  const ordineContatti = [...daRegistro, ...daAgenda].filter((id) => id && id !== io)
+  const frequentiNoti = ordine.map((id) => partner.get(id)).filter((p): p is Partner => !!p)
+  const elenchi = {
+    tutti: elencoFiltro(frequentiNoti, tutti, io),
+    clienti: elencoFiltro(frequentiNoti.filter((p) => p.cliente), clienti, io),
+    fornitori: elencoFiltro(frequentiNoti.filter((p) => p.fornitore), fornitori, io),
+  }
+  const ordineContatti = [...daRegistro, ...daAgenda, ...daChat].filter((id) => id && id !== io)
+  const colleghiSenzaVoip = interni
+    .map((id) => partner.get(id))
+    .filter((p): p is Partner => !!p && p.id !== io && !!numeroDi(p))
+    .map(persona)
 
-  // Foto: solo quelle che compaiono sullo schermo, una volta sola.
+  // Foto: solo quelle che compaiono sullo schermo (CarPlay ne mostra una dozzina per elenco), una volta sola.
   const conFoto = [
     ...voci.slice(0, MASSIMO).map((v) => (v.partner_id ? v.partner_id[0] : 0)),
     ...daChat,
     ...contattiAuto(ordineContatti, partner).map((p) => p.id),
+    ...[elenchi.tutti, elenchi.clienti, elenchi.fornitori, colleghiSenzaVoip].flatMap((l) => l.slice(0, MASSIMO).map((p) => p.id)),
   ]
   await Promise.all([caricaFoto(server, 'res.partner', conFoto), caricaFoto(server, 'res.users', team.map((c) => c.id))])
+  const conLaFoto = (l: PersonaAuto[]) => l.map((p) => ({ ...p, foto: fotoDi('res.partner', p.id) }))
 
   return {
     stato: 'pronto',
+    voip,
+    ruoli,
     recenti: recenti(voci),
     preferiti: preferiti(voci),
     agenda: agenda(lista, partner, io),
     chat: chat(discuss, partner),
-    colleghi: colleghiAuto(team),
+    colleghi: voip ? colleghiAuto(team) : conLaFoto(colleghiSenzaVoip),
     contatti: contattiAuto(ordineContatti, partner),
+    tutti: conLaFoto(elenchi.tutti),
+    clienti: conLaFoto(elenchi.clienti),
+    fornitori: conLaFoto(elenchi.fornitori),
     testi: testiAuto(),
   }
 }
@@ -393,19 +447,16 @@ export function RadiceAuto() {
         await aggiornaAuto(vuoti('accesso'))
         return
       }
-      if (!conTelefono(s)) {
-        await aggiornaAuto(vuoti('senzaTelefono'))
-        return
-      }
       sessione = s
       // Con l'app chiusa il telefono non e' ancora collegato al centralino.
-      if (!avviato) {
+      if (!avviato && conTelefono(s)) {
         avviato = true
         telefono.avvia(s).catch((e) => segnalaErrore(e, 'avvio telefono (CarPlay)'))
       }
       const copia = leggi<DatiAuto>(s.server, s.utente.uid, COPIA)
       if (copia?.stato === 'pronto') {
-        await aggiornaAuto({ ...copia, testi: testiAuto() })
+        // Una copia salvata da una versione precedente non ha i campi nuovi.
+        await aggiornaAuto({ ...vuoti('pronto'), ...copia, voip: conTelefono(s), testi: testiAuto() })
       }
       try {
         const dati = await raccogli(s)
@@ -421,6 +472,9 @@ export function RadiceAuto() {
           chat: dati.chat.map((x) => ({ ...x, foto: '' })),
           colleghi: dati.colleghi.map((x) => ({ ...x, foto: '' })),
           contatti: dati.contatti.map((x) => ({ ...x, foto: '' })),
+          tutti: dati.tutti.map((x) => ({ ...x, foto: '' })),
+          clienti: dati.clienti.map((x) => ({ ...x, foto: '' })),
+          fornitori: dati.fornitori.map((x) => ({ ...x, foto: '' })),
         })
       } catch (e) {
         // Senza rete resta la copia salvata.

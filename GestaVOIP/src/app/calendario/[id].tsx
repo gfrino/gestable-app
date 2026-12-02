@@ -8,7 +8,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useCallback, useState, type ReactNode } from 'react'
-import { ActivityIndicator, Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { loc, t } from '../../i18n'
 import {
@@ -31,6 +31,7 @@ import { Testata } from '../../ui/Testata'
 import { raggio, spazio, useColori, type Colori } from '../../ui/tema'
 import { useApp } from '../../voip/Contesto'
 import { Caricamento } from '../../ui/Caricamento'
+import { apriMappa } from '../../ui/mappa'
 
 function coloreStato(stato: Partecipante['stato'], c: Colori): string {
   return stato === 'accepted' ? c.verde : stato === 'declined' ? c.rosso : stato === 'tentative' ? c.ambra : c.testo3
@@ -119,11 +120,6 @@ export default function Appuntamento() {
     Linking.openURL(completo).catch(() => Alert.alert(t('calendario.videochiamata'), t('calendario.linkNonSiApre')))
   }
 
-  function apriMappa(luogo: string) {
-    const q = encodeURIComponent(luogo)
-    Linking.openURL(Platform.OS === 'ios' ? `http://maps.apple.com/?q=${q}` : `geo:0,0?q=${q}`).catch(() => undefined)
-  }
-
   async function elimina(ambito?: Ambito) {
     setElimino(true)
     try {
@@ -205,7 +201,7 @@ export default function Appuntamento() {
             </Riga>
           ) : null}
           {e.luogo ? (
-            <Riga icona="location-outline" onPress={() => apriMappa(e.luogo)}>
+            <Riga icona="location-outline" onPress={() => void apriMappa(e.luogo)}>
               <Text style={[s.rigaTesto, { color: c.primario }]}>{e.luogo}</Text>
             </Riga>
           ) : null}

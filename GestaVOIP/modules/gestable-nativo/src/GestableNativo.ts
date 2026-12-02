@@ -40,12 +40,21 @@ export type ChatAuto = { id: number; nome: string; nonLetti: number; dettaglio: 
 export type StatoAuto = 'pronto' | 'accesso' | 'bloccato' | 'senzaTelefono'
 export type DatiAuto = {
   stato: StatoAuto
+  /** Il server ha il centralino (VOIP AI): senza, niente scheda Telefono e chiamate dalla linea del telefono. */
+  voip: boolean
+  /** Odoo distingue clienti e fornitori (Contabilita'/Fatturazione): filtri Clienti e Fornitori. */
+  ruoli: boolean
   recenti: ChiamataAuto[]
   preferiti: PersonaAuto[]
   agenda: GiornoAuto[]
   chat: ChatAuto[]
   colleghi: PersonaAuto[]
+  /** I contatti piu' frequenti, in cima alla scheda Contatti. */
   contatti: PersonaAuto[]
+  /** Gli elenchi dei filtri, come nell'app: prima i frequenti, poi in ordine alfabetico. */
+  tutti: PersonaAuto[]
+  clienti: PersonaAuto[]
+  fornitori: PersonaAuto[]
   testi: Record<string, string>
 }
 

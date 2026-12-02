@@ -64,7 +64,7 @@ module.exports = {
 
     ios: {
       bundleIdentifier: IDENTIFICATIVO,
-      buildNumber: '15',
+      buildNumber: '16',
       // La «G» di GestABLE: chiara, scura (sfondo del sistema) e tinta.
       icon: {
         light: './assets/icona-gestable.png',
@@ -80,6 +80,8 @@ module.exports = {
         // secondo piano o lo schermo si spegne.
         UIBackgroundModes: ['audio', 'voip', 'remote-notification'],
         ITSAppUsesNonExemptEncryption: false,
+        // Indirizzi dei contatti e degli appuntamenti in Google Maps, se c'e' (app e CarPlay).
+        LSApplicationQueriesSchemes: ['comgooglemaps'],
       },
       entitlements: {
         // PushKit: il canale che sveglia l'app chiusa per una chiamata.

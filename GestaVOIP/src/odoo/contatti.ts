@@ -102,6 +102,75 @@ export async function haClientiFornitori(server: string): Promise<boolean> {
   return campi.has('customer_rank') && campi.has('supplier_rank')
 }
 
+/** Un contatto per CarPlay: i recapiti per chiamare e per le indicazioni stradali. */
+export type ContattoAuto = {
+  id: Id
+  name: string
+  function: string | false
+  parent_id: M2o
+  phone: string | false
+  mobile: string | false
+  street: string | false
+  zip: string | false
+  city: string | false
+  cliente: boolean
+  fornitore: boolean
+}
+
+/**
+ * CarPlay: con `ids` legge quei contatti; senza, i primi `limite` in ordine alfabetico
+ * (solo clienti o fornitori se chiesto) che hanno un telefono o un indirizzo: alla guida
+ * un contatto serve solo per chiamarlo o per andarci.
+ */
+export async function contattiAuto(
+  server: string,
+  opzioni: { ids?: Id[]; ruolo?: Filtro['ruolo']; limite?: number },
+): Promise<ContattoAuto[]> {
+  const campi = await campiPartner(server)
+  const dominio: unknown[] = []
+  if (opzioni.ids) {
+    if (!opzioni.ids.length) {
+      return []
+    }
+    dominio.push(['id', 'in', opzioni.ids])
+  } else {
+    dominio.push(['name', '>=', '0'])
+    const recapiti = solo(campi, ['phone', 'mobile', 'street', 'city']).map((c) => [c, '!=', false])
+    dominio.push(...recapiti.slice(1).map(() => '|'), ...recapiti)
+  }
+  if (opzioni.ruolo === 'clienti' || opzioni.ruolo === 'fornitori') {
+    const campo = opzioni.ruolo === 'clienti' ? 'customer_rank' : 'supplier_rank'
+    if (!campi.has(campo)) {
+      return []
+    }
+    dominio.push([campo, '>', 0])
+  }
+  const righe = await callKw<(Omit<ContattoAuto, 'cliente' | 'fornitore'> & { customer_rank?: number; supplier_rank?: number })[]>(
+    server,
+    'res.partner',
+    'search_read',
+    [],
+    {
+      domain: dominio,
+      fields: solo(campi, ['name', 'function', 'parent_id', 'phone', 'mobile', 'street', 'zip', 'city', 'customer_rank', 'supplier_rank']),
+      order: 'name asc, id asc',
+      limit: opzioni.ids ? opzioni.ids.length : opzioni.limite || 60,
+    },
+  )
+  return righe.map((r) => ({
+    ...r,
+    name: (r.name || '').trim(),
+    function: r.function || false,
+    phone: r.phone || false,
+    mobile: r.mobile || false,
+    street: r.street || false,
+    zip: r.zip || false,
+    city: r.city || false,
+    cliente: (r.customer_rank || 0) > 0,
+    fornitore: (r.supplier_rank || 0) > 0,
+  }))
+}
+
 export async function cercaContatti(
   server: string,
   testo: string,

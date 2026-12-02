@@ -23,6 +23,7 @@ import { Avatar } from '../../ui/Avatar'
 import { Caricamento } from '../../ui/Caricamento'
 import { chiamaNumero } from '../../ui/chiama'
 import { inviaOdoo, rottaOdoo } from '../../ui/comandiOdoo'
+import { apriMappa } from '../../ui/mappa'
 import { Collegamenti, soloLink, trovaCollegamenti } from '../../ui/contatti/Collegamenti'
 import { ModuloContatto } from '../../ui/contatti/ModuloContatto'
 import { Foglio } from '../../ui/Foglio'
@@ -137,7 +138,7 @@ export default function SchedaContattoSchermata() {
   // Sito e social sotto il nome; un link scritto in «posizione lavorativa» non si ripete come testo.
   const collegamenti = trovaCollegamenti(v.website, [v.function, v.ref, v.comment, ...k.social])
   const funzione = soloLink(v.function) ? '' : v.function
-  const mappa = () => apri(`http://maps.apple.com/?q=${encodeURIComponent(indirizzoUnaRiga)}`)
+  const mappa = () => void apriMappa(indirizzoUnaRiga)
 
   const azioni = [
     { icona: 'call' as const, testo: t('schede.chiama'), attiva: !!numero, fai: () => chiamaNumero(sessione, numero, v.name) },

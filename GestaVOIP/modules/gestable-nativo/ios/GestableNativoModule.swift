@@ -68,6 +68,11 @@ struct DatiScontrinoRecord: Record {
 
 struct DatiAutoRecord: Record {
   @Field var stato: String = "accesso"
+  @Field var voip: Bool = true
+  @Field var ruoli: Bool = false
+  @Field var tutti: [PersonaAutoRecord] = []
+  @Field var clienti: [PersonaAutoRecord] = []
+  @Field var fornitori: [PersonaAutoRecord] = []
   @Field var recenti: [ChiamataAutoRecord] = []
   @Field var preferiti: [PersonaAutoRecord] = []
   @Field var agenda: [GiornoAutoRecord] = []
@@ -83,6 +88,8 @@ struct DatiAutoRecord: Record {
     }
     return DatiAuto(
       stato: stato,
+      voip: voip,
+      ruoli: ruoli,
       recenti: recenti.map { ChiamataAuto(titolo: $0.titolo, sottotitolo: $0.sottotitolo, numero: $0.numero, tipo: $0.tipo, foto: immagine($0.foto)) },
       preferiti: preferiti.map(persona),
       agenda: agenda.map { g in
@@ -94,6 +101,9 @@ struct DatiAutoRecord: Record {
       chat: chat.map { ChatAuto(id: $0.id, nome: $0.nome, nonLetti: $0.nonLetti, dettaglio: $0.dettaglio, gruppo: $0.gruppo, numero: $0.numero, foto: immagine($0.foto)) },
       colleghi: colleghi.map(persona),
       contatti: contatti.map(persona),
+      tutti: tutti.map(persona),
+      clienti: clienti.map(persona),
+      fornitori: fornitori.map(persona),
       testi: testi)
   }
 }
