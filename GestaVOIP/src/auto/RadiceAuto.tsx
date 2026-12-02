@@ -19,7 +19,7 @@ import { useEffect } from 'react'
 import { caricaLingua, loc, t, tn } from '../i18n'
 import { leggi, scrivi } from '../odoo/archivio'
 import { eventi, giornoEsteso, oraBreve, type Evento } from '../odoo/calendario'
-import { callKw } from '../odoo/client'
+import { callKw, ErroreOdoo } from '../odoo/client'
 import { contattiAuto as leggiContatti, haClientiFornitori, type ContattoAuto } from '../odoo/contatti'
 import { conversazioni, mioPartner, segnaLetta, type Conversazione } from '../odoo/lavoro'
 import { conTelefono, leggiSessione, type Sessione } from '../odoo/sessione'
@@ -86,6 +86,17 @@ function testiAuto(): Record<string, string> {
   ]
   const testi: Record<string, string> = Object.fromEntries(chiavi.map((k) => [k, t(`auto.${k}`)]))
   testi.frequenti = t('auto.contattiFrequenti')
+  return testi
+}
+
+/** Con un errore di Odoo gli elenchi vuoti dicono perche' (es. «Nessun contatto — contatti: Sessione scaduta»). */
+function testiConErrore(errore: string): Record<string, string> {
+  const testi = testiAuto()
+  if (errore) {
+    for (const k of ['vuoto', 'agendaVuota', 'messaggiVuoti', 'contattiVuoti']) {
+      testi[k] = `${testi[k]} — ${errore}`
+    }
+  }
   return testi
 }
 
@@ -345,7 +356,7 @@ function sezione<T>(dove: string, fai: () => T[]): T[] {
   try {
     return fai()
   } catch (e) {
-    segnalaErrore(e, `CarPlay, ${dove}`)
+    vuotoSe(null, dove)(e)
     return []
   }
 }
@@ -378,7 +389,24 @@ function pulito<T>(x: T): T {
 // Raccolta da Odoo
 // ---------------------------------------------------------------------------
 
+/** Il primo errore di Odoo di questa raccolta: si scrive sotto gli elenchi vuoti, invece di tacerlo. */
+let primoErrore = ''
+
+/** Una richiesta che non riesce da' il valore vuoto, ma il motivo si tiene. */
+function vuotoSe<T>(valore: T, dove: string): (e: unknown) => T {
+  return (e) => {
+    const causa = e instanceof ErroreOdoo && e.causa ? ` (${e.causa})` : ''
+    const testo = `${dove}: ${e instanceof Error ? e.message : String(e)}${causa}`
+    if (!primoErrore) {
+      primoErrore = testo.length > 120 ? `${testo.slice(0, 117)}...` : testo
+    }
+    segnalaErrore(e, `CarPlay, ${dove}`)
+    return valore
+  }
+}
+
 async function raccogli(s: Sessione): Promise<DatiAuto> {
+  primoErrore = ''
   const { server } = s
   const uid = s.utente.uid
   const voip = conTelefono(s)
@@ -396,12 +424,12 @@ async function raccogli(s: Sessione): Promise<DatiAuto> {
           () => leggi<VoceRegistro[]>(server, uid, 'recenti') || [],
         )
       : ([] as VoceRegistro[]),
-    eventi(server, uid, oggi, dopodomani).catch(() => [] as Evento[]),
-    conversazioni(server, uid).catch(() => [] as Conversazione[]),
-    voip ? colleghi(server).catch(() => [] as Collega[]) : ([] as Collega[]),
-    mioPartner(server, uid).catch(() => 0),
-    voip ? ([] as number[]) : utentiInterni(server).catch(() => [] as number[]),
-    haClientiFornitori(server).catch(() => false),
+    eventi(server, uid, oggi, dopodomani).catch(vuotoSe([] as Evento[], 'agenda')),
+    conversazioni(server, uid).catch(vuotoSe([] as Conversazione[], 'messaggi')),
+    voip ? colleghi(server).catch(vuotoSe([] as Collega[], 'colleghi')) : ([] as Collega[]),
+    mioPartner(server, uid).catch(vuotoSe(0, 'utente')),
+    voip ? ([] as number[]) : utentiInterni(server).catch(vuotoSe([] as number[], 'colleghi')),
+    haClientiFornitori(server).catch(vuotoSe(false, 'contatti')),
   ])
 
   // Le persone da mostrare, nell'ordine in cui contano.
@@ -410,10 +438,10 @@ async function raccogli(s: Sessione): Promise<DatiAuto> {
   const daChat = discuss.map((c) => c.partnerId || 0)
   const ordine = [...new Set([...daRegistro, ...daAgenda, ...daChat])].filter((id) => id && id !== io)
   const [righe, tutti, clienti, fornitori] = await Promise.all([
-    leggiContatti(server, { ids: [...new Set([...ordine.slice(0, 80), ...interni])] }).catch(() => [] as Partner[]),
-    leggiContatti(server, { limite: PER_FILTRO }).catch(() => [] as Partner[]),
-    ruoli ? leggiContatti(server, { ruolo: 'clienti', limite: PER_FILTRO }).catch(() => [] as Partner[]) : ([] as Partner[]),
-    ruoli ? leggiContatti(server, { ruolo: 'fornitori', limite: PER_FILTRO }).catch(() => [] as Partner[]) : ([] as Partner[]),
+    leggiContatti(server, { ids: [...new Set([...ordine.slice(0, 80), ...interni])] }).catch(vuotoSe([] as Partner[], 'contatti')),
+    leggiContatti(server, { limite: PER_FILTRO }).catch(vuotoSe([] as Partner[], 'contatti')),
+    ruoli ? leggiContatti(server, { ruolo: 'clienti', limite: PER_FILTRO }).catch(vuotoSe([] as Partner[], 'clienti')) : ([] as Partner[]),
+    ruoli ? leggiContatti(server, { ruolo: 'fornitori', limite: PER_FILTRO }).catch(vuotoSe([] as Partner[], 'fornitori')) : ([] as Partner[]),
   ])
   const partner = new Map(righe.map((p) => [p.id, p]))
   const frequentiNoti = ordine.map((id) => partner.get(id)).filter((p): p is Partner => !!p)
@@ -453,7 +481,7 @@ async function raccogli(s: Sessione): Promise<DatiAuto> {
     tutti: sezione('tutti i contatti', () => conLaFoto(elenchi.tutti)),
     clienti: sezione('clienti', () => conLaFoto(elenchi.clienti)),
     fornitori: sezione('fornitori', () => conLaFoto(elenchi.fornitori)),
-    testi: testiAuto(),
+    testi: testiConErrore(primoErrore),
   } as DatiAuto)
 }
 
@@ -523,7 +551,10 @@ export function RadiceAuto() {
         // si mostrano le schede vuote: «Caricamento» restava per sempre.
         if (!copia) {
           segnalaErrore(e, 'dati CarPlay')
-          await aggiornaAuto({ ...vuoti('pronto'), voip: conTelefono(s) }).catch(() => undefined)
+          const motivo = e instanceof Error ? e.message : String(e)
+          await aggiornaAuto({ ...vuoti('pronto'), voip: conTelefono(s), testi: testiConErrore(motivo.slice(0, 120)) }).catch(
+            () => undefined,
+          )
         }
       }
     }
