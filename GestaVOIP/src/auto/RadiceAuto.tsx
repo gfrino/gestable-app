@@ -53,8 +53,9 @@ type Partner = ContattoAuto
 const foto = new Map<string, string>()
 
 /** Solo foto vere: Odoo da' agli utenti senza foto un disegno SVG (meglio le iniziali). */
-function fotoVera(b64: string | false | undefined): string {
-  if (!b64) {
+function fotoVera(b64: unknown): string {
+  // Solo testo base64: su alcuni Odoo (es. 20) il campo puo' arrivare in un'altra forma.
+  if (typeof b64 !== 'string' || !b64) {
     return ''
   }
   return b64.startsWith('/9j/') || b64.startsWith('iVBOR') || b64.startsWith('UklGR') ? b64 : ''
@@ -65,11 +66,12 @@ async function caricaFoto(server: string, modello: 'res.partner' | 'res.users', 
   if (!mancano.length) {
     return
   }
-  const righe = await callKw<{ id: number; image_128: string | false }[]>(server, modello, 'read', [mancano, ['image_128']]).catch(
+  const risposta = await callKw<{ id: number; image_128: unknown }[]>(server, modello, 'read', [mancano, ['image_128']]).catch(
     () => [],
   )
+  const righe = Array.isArray(risposta) ? risposta : []
   for (const id of mancano) {
-    foto.set(`${modello}:${id}`, fotoVera(righe.find((r) => r.id === id)?.image_128))
+    foto.set(`${modello}:${id}`, fotoVera(righe.find((r) => r && r.id === id)?.image_128))
   }
 }
 
@@ -472,7 +474,10 @@ async function raccogli(s: Sessione): Promise<DatiAuto> {
     ...sezione('contatti frequenti', () => contattiAuto(ordineContatti, partner)).map((p) => p.id),
     ...[elenchi.tutti, elenchi.clienti, elenchi.fornitori, colleghiSenzaVoip].flatMap((l) => l.slice(0, MASSIMO).map((p) => p.id)),
   ]
-  await Promise.all([caricaFoto(server, 'res.partner', conFoto), caricaFoto(server, 'res.users', team.map((c) => c.id))])
+  // Le foto sono un di piu': se non arrivano, iniziali al loro posto e il resto si mostra lo stesso.
+  await Promise.all([caricaFoto(server, 'res.partner', conFoto), caricaFoto(server, 'res.users', team.map((c) => c.id))]).catch(
+    vuotoSe(undefined, 'foto'),
+  )
   passo = 'schede'
   const conLaFoto = (l: PersonaAuto[]) => l.map((p) => ({ ...p, foto: fotoDi('res.partner', p.id) }))
 
