@@ -85,6 +85,7 @@ export const it = {
   'fatturazione.inviaInOdooTesto': 'Per questa fattura Odoo chiede di scegliere come inviarla. Aprila in Odoo e tocca «Invia».',
   'fatturazione.nonInviata': 'Fattura non inviata',
   'fatturazione.registraPagamento': 'Registra pagamento',
+  'fatturazione.vediPdf': 'Vedi PDF',
   'fatturazione.condividiPdf': 'Condividi PDF',
   'fatturazione.pdfNonPronto': 'PDF non disponibile',
 }
@@ -172,6 +173,7 @@ export const en: Record<keyof typeof it, string> = {
   'fatturazione.inviaInOdooTesto': 'For this invoice Odoo asks how to send it. Open it in Odoo and tap «Send».',
   'fatturazione.nonInviata': 'Invoice not sent',
   'fatturazione.registraPagamento': 'Register payment',
+  'fatturazione.vediPdf': 'View PDF',
   'fatturazione.condividiPdf': 'Share PDF',
   'fatturazione.pdfNonPronto': 'PDF not available',
 }

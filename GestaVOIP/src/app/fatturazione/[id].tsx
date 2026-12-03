@@ -14,6 +14,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useCallback, useState, type ReactNode } from 'react'
 import { Alert, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
+import { WebView } from 'react-native-webview'
 import { t } from '../../i18n'
 import { conferma, dettaglio, inviaFattura, MODELLO, urlPdfDaProvare, type Dettaglio } from '../../odoo/fatturazione'
 import { urlAvatar } from '../../odoo/lavoro'
@@ -22,6 +23,7 @@ import { immagineProdotto } from '../../odoo/vendite'
 import { apriInOdooWeb } from '../../ui/apriRecord'
 import { Avatar } from '../../ui/Avatar'
 import { Caricamento } from '../../ui/Caricamento'
+import { Foglio } from '../../ui/Foglio'
 import { chiamaNumero } from '../../ui/chiama'
 import { data } from '../../ui/formatoCrm'
 import { coloreStato, diCliente, importo, quantita, testoStato, testoTipo } from '../../ui/formatoFatturazione'
@@ -58,6 +60,8 @@ export default function SchedaFattura() {
   const [problema, setProblema] = useState('')
   const [versione, setVersione] = useState(0)
   const [occupato, setOccupato] = useState('')
+  /** Il PDF aperto nel foglio «Vedi PDF» (file nella cache del telefono). */
+  const [pdf, setPdf] = useState('')
 
   const ricarica = useCallback(async () => {
     if (!server || !id) {
@@ -151,36 +155,57 @@ export default function SchedaFattura() {
     setOccupato('')
   }
 
+  /** Scarica il PDF (per le fatture fornitore quello allegato in Odoo) in un file del telefono. */
+  async function scaricaPdf(doc: Dettaglio): Promise<File> {
+    let dati: Uint8Array | null = null
+    let ultimo: unknown = null
+    for (const url of urlPdfDaProvare(server, doc)) {
+      try {
+        const r = await fetch(url, { credentials: 'include' })
+        if (r.ok && (r.headers.get('content-type') || '').includes('pdf')) {
+          dati = new Uint8Array(await r.arrayBuffer())
+          break
+        }
+      } catch (e) {
+        ultimo = e
+      }
+    }
+    if (!dati) {
+      throw ultimo instanceof Error ? ultimo : new Error(t('fatturazione.pdfNonPronto'))
+    }
+    const file = new File(Paths.cache, `${(doc.nome || 'fattura').replace(/[^\w.-]+/g, '_')}.pdf`)
+    if (file.exists) {
+      file.delete()
+    }
+    file.create()
+    file.write(dati)
+    return file
+  }
+
   async function condividiPdf() {
     if (!f) {
       return
     }
     setOccupato('pdf')
     try {
-      let dati: Uint8Array | null = null
-      let ultimo: unknown = null
-      for (const url of urlPdfDaProvare(server, f)) {
-        try {
-          const r = await fetch(url, { credentials: 'include' })
-          if (r.ok && (r.headers.get('content-type') || '').includes('pdf')) {
-            dati = new Uint8Array(await r.arrayBuffer())
-            break
-          }
-        } catch (e) {
-          ultimo = e
-        }
-      }
-      if (!dati) {
-        throw ultimo instanceof Error ? ultimo : new Error(t('fatturazione.pdfNonPronto'))
-      }
-      const file = new File(Paths.cache, `${(f.nome || 'fattura').replace(/[^\w.-]+/g, '_')}.pdf`)
-      if (file.exists) {
-        file.delete()
-      }
-      file.create()
-      file.write(dati)
+      const file = await scaricaPdf(f)
       setOccupato('')
       await Share.share({ url: file.uri, title: f.nome || t('fatturazione.bozza') })
+    } catch (e) {
+      setOccupato('')
+      errore(t('fatturazione.pdfNonPronto'), e)
+    }
+  }
+
+  async function vediPdf() {
+    if (!f) {
+      return
+    }
+    setOccupato('vedi')
+    try {
+      const file = await scaricaPdf(f)
+      setOccupato('')
+      setPdf(file.uri)
     } catch (e) {
       setOccupato('')
       errore(t('fatturazione.pdfNonPronto'), e)
@@ -342,8 +367,11 @@ export default function SchedaFattura() {
             <Pulsante testo={f.inviata ? t('fatturazione.inviaDiNuovo') : t('fatturazione.inviaEmail')} variante={f.inviata ? 'tenue' : 'primario'} occupato={occupato === 'invia'} onPress={() => void invia()} />
           ) : null}
           {daPagare ? <Pulsante testo={t('fatturazione.registraPagamento')} variante="tenue" icona="arrow-forward-circle" onPress={() => apriInOdooWeb(router, MODELLO, f.id)} /> : null}
-          {Platform.OS === 'ios' && righeProdotto.length ? (
-            <Pulsante testo={t('fatturazione.condividiPdf')} variante="tenue" occupato={occupato === 'pdf'} onPress={() => void condividiPdf()} />
+          {Platform.OS === 'ios' && (righeProdotto.length || f.allegatoPdf) ? (
+            <>
+              <Pulsante testo={t('fatturazione.vediPdf')} variante="tenue" icona="document-text-outline" occupato={occupato === 'vedi'} onPress={() => void vediPdf()} />
+              <Pulsante testo={t('fatturazione.condividiPdf')} variante="tenue" occupato={occupato === 'pdf'} onPress={() => void condividiPdf()} />
+            </>
           ) : null}
         </View>
 
@@ -353,6 +381,19 @@ export default function SchedaFattura() {
 
         <Pulsante testo={t('fatturazione.apriInOdoo')} variante="tenue" icona="arrow-forward-circle" onPress={() => apriInOdooWeb(router, MODELLO, f.id)} />
       </ScrollView>
+      <Foglio aperto={!!pdf} titolo={f.nome || t('fatturazione.documento')} chiudi={() => setPdf('')} fatto={t('comune.chiudi')}>
+        {pdf ? (
+          <WebView
+            source={{ uri: pdf }}
+            originWhitelist={['*']}
+            allowingReadAccessToURL={Paths.cache.uri}
+            allowFileAccess
+            startInLoadingState
+            renderLoading={() => <Caricamento style={StyleSheet.absoluteFill} />}
+            style={{ flex: 1, backgroundColor: c.sfondo }}
+          />
+        ) : null}
+      </Foglio>
     </SafeAreaView>
   )
 }
