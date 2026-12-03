@@ -90,6 +90,8 @@ export const it = {
   'impostazioni.schede': 'Menu e schede',
   'impostazioni.schedeTesto':
     "Cambia l'ordine con le frecce, anche oltre la linea: sopra le schede in basso (al massimo 5, la prima si apre quando avvii l'app), sotto le voci del menu ≡. Impostazioni resta sempre nel menu.",
+  'impostazioni.proposte': 'Proposte e nuove funzioni',
+  'impostazioni.proposteTesto': 'Chiedi un miglioramento o vota le idee degli altri',
   'impostazioni.schedeInBasso': 'In basso',
   'impostazioni.schedeNelMenu': 'Nel menu',
   'impostazioni.schedeMenuVuoto': 'Nessuna voce: sposta qui una scheda con la freccia giù.',
@@ -188,6 +190,8 @@ export const en: Record<keyof typeof it, string> = {
   'impostazioni.schede': 'Menu and tabs',
   'impostazioni.schedeTesto':
     'Change the order with the arrows, also across the line: above are the bottom tabs (at most 5, the first opens when you start the app), below the items of the ≡ menu. Settings always stays in the menu.',
+  'impostazioni.proposte': 'Ideas and new features',
+  'impostazioni.proposteTesto': 'Suggest an improvement or vote on ideas from others',
   'impostazioni.schedeInBasso': 'Bottom bar',
   'impostazioni.schedeNelMenu': 'In the menu',
   'impostazioni.schedeMenuVuoto': 'No items: move a tab here with the down arrow.',

@@ -270,12 +270,14 @@ export type Dettaglio = Fattura & {
   /** Gia' inviata al cliente (is_move_sent), dove Odoo lo segna. */
   inviata: boolean
   segue: boolean
+  /** PDF del fornitore allegato alla fattura (message_main_attachment_id), se c'e'. */
+  allegatoPdf: Id | null
   righe: RigaFattura[]
 }
 
 export async function dettaglio(server: string, id: Id): Promise<Dettaglio | null> {
   const s = await struttura(server)
-  const extra = presenti(s, ['amount_untaxed', 'amount_tax', 'invoice_payment_term_id', 'invoice_origin', 'invoice_user_id', 'narration', 'is_move_sent', 'message_is_follower', 'invoice_line_ids'])
+  const extra = presenti(s, ['amount_untaxed', 'amount_tax', 'invoice_payment_term_id', 'invoice_origin', 'invoice_user_id', 'narration', 'is_move_sent', 'message_is_follower', 'message_main_attachment_id', 'invoice_line_ids'])
   const [r] = await callKw<(Riga & Record<string, unknown>)[]>(server, 'account.move', 'read', [[id], [...presenti(s, CAMPI_ELENCO), ...extra]])
   if (!r) {
     return null
@@ -292,6 +294,7 @@ export async function dettaglio(server: string, id: Id): Promise<Dettaglio | nul
   const p = partner[0] || {}
   const pagamento = r.invoice_payment_term_id as M2o | undefined
   const venditore = r.invoice_user_id as M2o | undefined
+  const allegato = r.message_main_attachment_id as M2o | undefined
   return {
     ...daRiga(r),
     clienteAzienda: !!p.is_company,
@@ -305,6 +308,7 @@ export async function dettaglio(server: string, id: Id): Promise<Dettaglio | nul
     note: testoDaHtml(r.narration as string),
     inviata: !!r.is_move_sent,
     segue: !!r.message_is_follower,
+    allegatoPdf: allegato && /\.pdf$/i.test(allegato[1] || '') ? allegato[0] : null,
     righe: righe
       .sort((a, b) => ((a.sequence as number) || 0) - ((b.sequence as number) || 0) || (a.id as number) - (b.id as number))
       .map((x) => {
@@ -407,6 +411,16 @@ export async function inviaFattura(server: string, id: Id): Promise<'inviata' | 
 /** Il PDF della fattura, come «Stampa» di Odoo (con i pagamenti). */
 export function urlPdf(server: string, id: Id): string {
   return `${server}/report/pdf/account.report_invoice_with_payments/${id}`
+}
+
+/**
+ * Gli indirizzi da provare, in ordine, per il PDF da condividere. Per le fatture fornitore il documento
+ * vero e' il PDF del fornitore allegato in Odoo; la stampa di Odoo resta come ripiego.
+ */
+export function urlPdfDaProvare(server: string, f: Pick<Dettaglio, 'id' | 'tipo' | 'allegatoPdf'>): string[] {
+  const stampa = urlPdf(server, f.id)
+  const fornitore = f.tipo === 'in_invoice' || f.tipo === 'in_refund'
+  return fornitore && f.allegatoPdf ? [`${server}/web/content/${f.allegatoPdf}?download=true`, stampa] : [stampa]
 }
 
 /** Icona dell'app Fatturazione di Odoo (quella del menu, dal modulo account). */

@@ -10,7 +10,7 @@ import { useCallback, useState } from 'react'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, useColorScheme, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { LINGUE, linguaTelefono, loc, t, type SceltaLingua } from '../i18n'
+import { LINGUE, lingua, linguaTelefono, loc, t, type SceltaLingua } from '../i18n'
 import { useLingua } from '../i18n/Lingua'
 import { conTelefono } from '../odoo/sessione'
 import { chiediPermesso, permesso, pushDisponibile, registraTelefono, serverConNotifiche, type Permesso } from '../notifiche/push'
@@ -386,6 +386,18 @@ export default function Impostazioni() {
         <Text style={[s.nota, { color: c.testo3 }]}>{t('impostazioni.schedeTesto')}</Text>
 
         <View style={scheda}>
+          <Pressable
+            onPress={() => void Linking.openURL(URL_PROPOSTE[lingua()])}
+            accessibilityRole="link"
+            style={({ pressed }) => ({ backgroundColor: pressed ? c.superficie2 : 'transparent' })}
+          >
+            <Riga c={c} titolo={t('impostazioni.proposte')} testo={t('impostazioni.proposteTesto')}>
+              <Ionicons name="bulb-outline" size={20} color={c.primario} />
+            </Riga>
+          </Pressable>
+        </View>
+
+        <View style={scheda}>
           <Riga c={c} titolo={sessione?.utente.name || ''} testo={sessione?.utente.login} />
           <View style={[s.sep, { backgroundColor: c.bordo }]} />
           <Riga
@@ -404,6 +416,12 @@ export default function Impostazioni() {
     </SafeAreaView>
   )
 }
+
+/** La bacheca delle proposte di GestABLE su ticinoweb.com, nella lingua dell'app. */
+const URL_PROPOSTE = {
+  it: 'https://ticinoweb.com/gestable/#proposte',
+  en: 'https://ticinoweb.com/en/gestable/#proposte',
+} as const
 
 /** Una riga di «Menu e schede»: icona, nome, frecce su e giu'. */
 function RigaPosto({

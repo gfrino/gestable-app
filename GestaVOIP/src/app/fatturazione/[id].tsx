@@ -15,7 +15,7 @@ import { useCallback, useState, type ReactNode } from 'react'
 import { Alert, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { t } from '../../i18n'
-import { conferma, dettaglio, inviaFattura, MODELLO, urlPdf, type Dettaglio } from '../../odoo/fatturazione'
+import { conferma, dettaglio, inviaFattura, MODELLO, urlPdfDaProvare, type Dettaglio } from '../../odoo/fatturazione'
 import { urlAvatar } from '../../odoo/lavoro'
 import { segui } from '../../odoo/registro'
 import { immagineProdotto } from '../../odoo/vendite'
@@ -157,11 +157,22 @@ export default function SchedaFattura() {
     }
     setOccupato('pdf')
     try {
-      const r = await fetch(urlPdf(server, f.id), { credentials: 'include' })
-      if (!r.ok || !(r.headers.get('content-type') || '').includes('pdf')) {
-        throw new Error(t('fatturazione.pdfNonPronto'))
+      let dati: Uint8Array | null = null
+      let ultimo: unknown = null
+      for (const url of urlPdfDaProvare(server, f)) {
+        try {
+          const r = await fetch(url, { credentials: 'include' })
+          if (r.ok && (r.headers.get('content-type') || '').includes('pdf')) {
+            dati = new Uint8Array(await r.arrayBuffer())
+            break
+          }
+        } catch (e) {
+          ultimo = e
+        }
       }
-      const dati = new Uint8Array(await r.arrayBuffer())
+      if (!dati) {
+        throw ultimo instanceof Error ? ultimo : new Error(t('fatturazione.pdfNonPronto'))
+      }
       const file = new File(Paths.cache, `${(f.nome || 'fattura').replace(/[^\w.-]+/g, '_')}.pdf`)
       if (file.exists) {
         file.delete()
