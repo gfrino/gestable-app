@@ -456,18 +456,18 @@ export function iconaFatturazione(server: string): string {
 // Allocation (modulo FP)
 // ---------------------------------------------------------------------------
 
-export type Allocazione = { id: Id; nome: string; saldo: number; conto: string }
+export type Allocazione = { id: Id; nome: string; saldo: number; conto: string; icona: string | false }
 
 /** Le Allocation che si possono scegliere su una fattura fornitore (come il menu di Odoo). */
 export async function allocazioni(server: string): Promise<Allocazione[]> {
-  const r = await callKw<{ id: Id; name: string; available_amount: number; bank_journal_id: M2o }[]>(
+  const r = await callKw<{ id: Id; name: string; available_amount: number; bank_journal_id: M2o; icon?: string | false }[]>(
     server,
     'financial.set.aside',
     'search_read',
-    [[['active', '=', true], ['consume_on_bill', '=', true]], ['name', 'available_amount', 'bank_journal_id']],
+    [[['active', '=', true], ['consume_on_bill', '=', true]], ['name', 'available_amount', 'bank_journal_id', 'icon']],
     { order: 'sequence, name' },
   )
-  return r.map((x) => ({ id: x.id, nome: x.name, saldo: x.available_amount || 0, conto: x.bank_journal_id ? x.bank_journal_id[1] : '' }))
+  return r.map((x) => ({ id: x.id, nome: x.name, saldo: x.available_amount || 0, conto: x.bank_journal_id ? x.bank_journal_id[1] : '', icona: x.icon || false }))
 }
 
 export async function cambiaAllocazione(server: string, id: Id, allocazione: Id | null): Promise<void> {

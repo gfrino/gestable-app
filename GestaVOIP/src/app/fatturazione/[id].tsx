@@ -30,7 +30,7 @@ import { data } from '../../ui/formatoCrm'
 import { coloreStato, diCliente, importo, quantita, testoStato, testoTipo } from '../../ui/formatoFatturazione'
 import { Pulsante } from '../../ui/Pulsante'
 import { Registro } from '../../ui/Registro'
-import { SceltaElenco } from '../../ui/SceltaElenco'
+import { SceltaAllocazione } from '../../ui/SceltaAllocazione'
 import { Testata } from '../../ui/Testata'
 import { raggio, spazio, useColori } from '../../ui/tema'
 import { useApp } from '../../voip/Contesto'
@@ -210,12 +210,12 @@ export default function SchedaFattura() {
     }
   }
 
-  async function scegliAllocazione(ids: number[]) {
-    if (!f) {
+  async function scegliAllocazione(scelta: number | null) {
+    if (!f || scelta === (f.allocazione ? f.allocazione[0] : null)) {
       return
     }
     try {
-      await cambiaAllocazione(server, f.id, ids[0] || null)
+      await cambiaAllocazione(server, f.id, scelta)
       await ricarica()
     } catch (e) {
       errore(t('fatturazione.nonSalvato'), e)
@@ -441,14 +441,13 @@ export default function SchedaFattura() {
           inWeb={() => apriInOdooWeb(router, MODELLO, f.id)}
         />
       ) : null}
-      <SceltaElenco
+      <SceltaAllocazione
         aperto={!!elencoAllocazioni}
-        titolo={t('fatturazione.allocazione')}
-        voci={(elencoAllocazioni || []).map((x) => ({ id: x.id, nome: x.conto ? `${x.nome} · ${x.conto}` : x.nome }))}
-        scelte={f.allocazione ? [f.allocazione[0]] : []}
-        vuota={t('fatturazione.senzaAllocazione')}
+        voci={elencoAllocazioni || []}
+        scelta={f.allocazione ? f.allocazione[0] : null}
+        valuta={f.valuta}
         chiudi={() => setElencoAllocazioni(null)}
-        scegli={(ids) => void scegliAllocazione(ids)}
+        scegli={(id) => void scegliAllocazione(id)}
       />
       <Foglio aperto={!!pdf} titolo={f.nome || t('fatturazione.documento')} chiudi={() => setPdf('')} fatto={t('comune.chiudi')}>
         {pdf ? (
