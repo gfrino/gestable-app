@@ -15,6 +15,9 @@
  *   `action_create_payments`. Una differenza d'importo resta aperta, come la
  *   scelta predefinita di Odoo; i casi speciali restano in Odoo Web.
  *
+ * Pagamenti di una fattura: il riquadro «Pagamenti» di Odoo sotto i totali
+ * (`invoice_payments_widget`), con data, conto, metodo e il pagamento da aprire.
+ *
  * Allocation (modulo FP, tw_financial_planning): sulle fatture fornitore il
  * campo `set_aside_id` dice da quale Set Aside si paga, `set_aside_journal_id`
  * il conto su cui vive. Il pagamento propone quel conto.
@@ -206,6 +209,16 @@ export async function fatture(server: string, filtro: Filtro, testo = ''): Promi
   return righe.map(daRiga)
 }
 
+/** Alcune fatture per id (es. quelle pagate da un pagamento), con i campi dell'elenco. */
+export async function fattureDaId(server: string, ids: Id[]): Promise<Fattura[]> {
+  if (!ids.length) {
+    return []
+  }
+  const s = await struttura(server)
+  const righe = await callKw<Riga[]>(server, 'account.move', 'read', [ids, presenti(s, CAMPI_ELENCO)])
+  return righe.map(daRiga)
+}
+
 /** Quanti documenti per filtro (i numeri sulle schede in alto). */
 export async function conteggi(server: string): Promise<Record<Filtro, number>> {
   const conta = (f: Filtro) => callKw<number>(server, 'account.move', 'search_count', [dominio(f, '')]).catch(() => 0)
@@ -288,12 +301,73 @@ export type Dettaglio = Fattura & {
   saldoAllocazione: number
   /** Conto su cui vive l'Allocation: da qui si paga (set_aside_journal_id). */
   contoAllocazione: [Id, string] | null
+  /** I pagamenti gia' abbinati, come il riquadro sotto i totali in Odoo. */
+  pagamenti: PagamentoFattura[]
   righe: RigaFattura[]
+}
+
+export type PagamentoFattura = {
+  chiave: string
+  /** AAAA-MM-GG */
+  data: string
+  importo: number
+  /** L'importo e' nella valuta della fattura (altrimenti si mostra `testoAzienda`). */
+  stessaValuta: boolean
+  /** L'importo nella valuta dell'azienda, gia' scritto da Odoo (CHF 82.32). */
+  testoAzienda: string
+  conto: string
+  metodo: string
+  riferimento: string
+  /** Il pagamento (account.payment) da aprire; null per estratti conto e differenze di cambio. */
+  pagamentoId: Id | null
+  /** La registrazione contabile del pagamento. */
+  movimentoId: Id | null
+  /** Differenza di cambio, non un pagamento vero. */
+  cambio: boolean
+}
+
+type VoceWidget = {
+  date?: string | false
+  amount?: number
+  currency_id?: number | false
+  journal_name?: string | false
+  payment_method_name?: string | false
+  ref?: string | false
+  account_payment_id?: number | false
+  move_id?: number | false
+  partial_id?: number | false
+  is_exchange?: boolean
+  amount_company_currency?: string | false
+}
+
+function pagamentiDaWidget(w: unknown, valutaId: Id | null): PagamentoFattura[] {
+  let dati = w
+  if (typeof dati === 'string') {
+    try {
+      dati = JSON.parse(dati)
+    } catch {
+      return []
+    }
+  }
+  const voci = dati && typeof dati === 'object' && Array.isArray((dati as { content?: unknown }).content) ? (dati as { content: VoceWidget[] }).content : []
+  return voci.map((v, i) => ({
+    chiave: String(v.partial_id || `${v.move_id || 0}-${i}`),
+    data: v.date || '',
+    importo: v.amount || 0,
+    stessaValuta: !v.currency_id || !valutaId || v.currency_id === valutaId,
+    testoAzienda: v.amount_company_currency || '',
+    conto: v.journal_name || '',
+    metodo: v.payment_method_name || '',
+    riferimento: v.ref || '',
+    pagamentoId: v.account_payment_id || null,
+    movimentoId: v.move_id || null,
+    cambio: !!v.is_exchange,
+  }))
 }
 
 export async function dettaglio(server: string, id: Id): Promise<Dettaglio | null> {
   const s = await struttura(server)
-  const extra = presenti(s, ['amount_untaxed', 'amount_tax', 'invoice_payment_term_id', 'invoice_origin', 'invoice_user_id', 'narration', 'is_move_sent', 'message_is_follower', 'message_main_attachment_id', 'invoice_line_ids', ...CAMPI_FP])
+  const extra = presenti(s, ['amount_untaxed', 'amount_tax', 'invoice_payment_term_id', 'invoice_origin', 'invoice_user_id', 'narration', 'is_move_sent', 'message_is_follower', 'message_main_attachment_id', 'invoice_line_ids', 'invoice_payments_widget', ...CAMPI_FP])
   const [r] = await callKw<(Riga & Record<string, unknown>)[]>(server, 'account.move', 'read', [[id], [...presenti(s, CAMPI_ELENCO), ...extra]])
   if (!r) {
     return null
@@ -332,6 +406,7 @@ export async function dettaglio(server: string, id: Id): Promise<Dettaglio | nul
     allocazione: allocazione || null,
     saldoAllocazione: (r.set_aside_available_amount as number) || 0,
     contoAllocazione: contoAllocazione || null,
+    pagamenti: pagamentiDaWidget(r.invoice_payments_widget, r.currency_id ? r.currency_id[0] : null),
     righe: righe
       .sort((a, b) => ((a.sequence as number) || 0) - ((b.sequence as number) || 0) || (a.id as number) - (b.id as number))
       .map((x) => {

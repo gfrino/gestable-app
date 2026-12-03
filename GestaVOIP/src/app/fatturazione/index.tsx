@@ -3,6 +3,7 @@
  * Bozze, Fornitori da pagare, Tutte) con il numero accanto, la ricerca e in
  * alto quanto c'e' da incassare e quanto e' scaduto. L'ultimo filtro scelto
  * resta, e l'ultima copia di ogni elenco si mostra subito all'apertura.
+ * Il menu ≡ in alto a destra apre i Pagamenti.
  */
 
 import Ionicons from '@expo/vector-icons/Ionicons'
@@ -16,6 +17,7 @@ import { conteggi, fatture, FILTRI, riepilogo, type Fattura, type Filtro, type R
 import { Caricamento } from '../../ui/Caricamento'
 import { data } from '../../ui/formatoCrm'
 import { coloreStato, importo, testoStato } from '../../ui/formatoFatturazione'
+import { MenuAzioni } from '../../ui/MenuAzioni'
 import { StatoVuoto } from '../../ui/StatoVuoto'
 import { Testata } from '../../ui/Testata'
 import { raggio, spazio, useColori } from '../../ui/tema'
@@ -113,6 +115,7 @@ export default function SchermataFatturazione() {
       <Testata
         titolo={t('fatturazione.titolo')}
         sottotitolo={lista ? [tn('fatturazione.conta', lista.length), totale && unaValuta ? importo(totale, valuta) : ''].filter(Boolean).join(' · ') : undefined}
+        destra={<MenuAzioni etichetta={t('fatturazione.menu')} voci={[{ icona: 'card-outline', testo: t('fatturazione.pagamenti'), onPress: () => router.push('/fatturazione/pagamenti') }]} />}
       />
 
       <View style={[s.cerca, { backgroundColor: c.superficie, borderColor: c.bordo }]}>

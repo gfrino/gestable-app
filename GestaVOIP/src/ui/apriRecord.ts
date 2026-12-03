@@ -31,6 +31,9 @@ function nativa(router: Router, modello: string, id: number, extra: Extra): bool
     case 'account.move':
       router.push({ pathname: '/fatturazione/[id]', params })
       return true
+    case 'account.payment':
+      router.push({ pathname: '/fatturazione/pagamento/[id]', params })
+      return true
     case 'financial.planning':
       router.push({ pathname: '/fp/[id]', params })
       return true

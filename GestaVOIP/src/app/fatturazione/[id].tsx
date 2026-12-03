@@ -401,6 +401,50 @@ export default function SchedaFattura() {
           {daPagare ? <Campo etichetta={t('fatturazione.daPagare')} valore={importo(f.residuo, f.valuta)} forte rosso={f.scaduta} /> : null}
         </Sezione>
 
+        {/* Pagamenti gia' abbinati, come il riquadro sotto i totali in Odoo */}
+        {f.pagamenti.length ? (
+          <Sezione titolo={t('fatturazione.pagamenti')}>
+            {f.pagamenti.map((p, i) => (
+              <Pressable
+                key={p.chiave}
+                onPress={
+                  p.pagamentoId
+                    ? () => router.push({ pathname: '/fatturazione/pagamento/[id]', params: { id: String(p.pagamentoId) } })
+                    : p.movimentoId
+                      ? () => apriInOdooWeb(router, MODELLO, p.movimentoId as number)
+                      : undefined
+                }
+                disabled={!p.pagamentoId && !p.movimentoId}
+                style={({ pressed }) => [s.rigaPagamento, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.bordo }, pressed && { opacity: 0.6 }]}
+                accessibilityRole="button"
+              >
+                <View style={[s.iconaPagamento, { backgroundColor: p.cambio ? c.superficie2 : c.verdeTenue }]}>
+                  <Ionicons name={p.cambio ? 'swap-horizontal' : 'checkmark'} size={18} color={p.cambio ? c.testo2 : c.verde} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[s.valoreRiga, { color: c.testo }]} numberOfLines={1}>
+                    {p.cambio ? t('fatturazione.differenzaCambio') : p.conto || p.riferimento}
+                  </Text>
+                  <Text style={[s.piccolo, { color: c.testo2 }]} numberOfLines={1}>
+                    {[data(p.data), p.cambio ? '' : p.metodo, p.riferimento].filter(Boolean).join(' · ')}
+                  </Text>
+                </View>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={[s.valoreRiga, { color: c.testo }]} numberOfLines={1}>
+                    {p.stessaValuta ? importo(p.importo, f.valuta) : p.testoAzienda}
+                  </Text>
+                  {p.stessaValuta && p.testoAzienda && f.valuta && !p.testoAzienda.includes(f.valuta) ? (
+                    <Text style={[s.piccolo, { color: c.testo3 }]} numberOfLines={1}>
+                      {p.testoAzienda}
+                    </Text>
+                  ) : null}
+                </View>
+                {p.pagamentoId || p.movimentoId ? <Ionicons name="chevron-forward" size={18} color={c.testo3} /> : null}
+              </Pressable>
+            ))}
+          </Sezione>
+        ) : null}
+
         {f.note ? (
           <Sezione titolo={t('fatturazione.note')}>
             <Text style={[s.descrizione, { color: c.testo }]} selectable>
@@ -549,4 +593,6 @@ const s = StyleSheet.create({
   campoValore: { flex: 1, alignItems: 'flex-end' },
   descrizione: { fontSize: 15, lineHeight: 22 },
   pulsanti: { gap: spazio.s },
+  rigaPagamento: { flexDirection: 'row', alignItems: 'center', gap: spazio.m, minHeight: 52, paddingVertical: spazio.xs },
+  iconaPagamento: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
 })

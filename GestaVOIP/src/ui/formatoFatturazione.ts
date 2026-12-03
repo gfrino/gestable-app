@@ -2,6 +2,7 @@
 
 import { t } from '../i18n'
 import type { StatoFattura, Tipo } from '../odoo/fatturazione'
+import type { StatoPagamento } from '../odoo/pagamenti'
 import type { Colori } from './tema'
 
 export { importo, quantita } from './formatoVendite'
@@ -36,4 +37,23 @@ export function testoTipo(tipo: Tipo): string {
 /** Fatture e note dei clienti (si inviano); quelle dei fornitori no. */
 export function diCliente(tipo: Tipo): boolean {
   return tipo === 'out_invoice' || tipo === 'out_refund'
+}
+
+export function testoStatoPagamento(stato: StatoPagamento): string {
+  return t(`fatturazione.statoPagamento.${stato}`)
+}
+
+export function coloreStatoPagamento(stato: StatoPagamento, c: Colori): { testo: string; sfondo: string } {
+  switch (stato) {
+    case 'pagato':
+    case 'registrato':
+      return { testo: c.verde, sfondo: c.verdeTenue }
+    case 'inCorso':
+      return { testo: c.primario, sfondo: c.primarioTenue }
+    case 'rifiutato':
+    case 'annullato':
+      return { testo: c.rosso, sfondo: c.rossoTenue }
+    default:
+      return { testo: c.testo2, sfondo: c.superficie2 }
+  }
 }
