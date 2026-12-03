@@ -33,6 +33,8 @@ export const APP = {
    * Contabilita' (account_accountant) e' la stessa voce, rinominata.
    */
   fatturazione: 'account.menu_finance',
+  /** FP - Financial Planning (modulo ticinoWEB tw_financial_planning). */
+  fp: 'tw_financial_planning.menu_financial_planning_root',
 } as const
 
 /** C'e' l'Helpdesk (uno dei due) tra le app di questo utente? */
@@ -54,6 +56,7 @@ export const APP_NATIVE: readonly string[] = [
   APP.crm,
   APP.vendite,
   APP.fatturazione,
+  APP.fp,
   // Le Spese sono native solo dove c'e' lo scanner (build 1.2+ su iPhone).
   ...(spesePossibili ? [APP.spese] : []),
 ]

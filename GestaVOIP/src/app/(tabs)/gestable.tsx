@@ -1,5 +1,5 @@
 /**
- * Scheda GestABLE: le app di Odoo rifatte per il telefono (Helpdesk, CRM, Vendite, Fatturazione e Ferie;
+ * Scheda GestABLE: le app di Odoo rifatte per il telefono (Helpdesk, CRM, Vendite, Fatturazione, FP e Ferie;
  * Spese, Messaggi e Attivita' stanno nel menu ☰). Compaiono solo quelle che
  * l'utente ha in Odoo; le stesse app spariscono dalla griglia di Odoo. Il menu ≡ in alto a destra e'
  * quello della scheda Odoo (voci dell'account) con in cima «Odoo Web».
@@ -18,6 +18,7 @@ import { APP, conHelpdesk, menuOdoo, menuSalvato } from '../../odoo/capacita'
 import { iconaCrm } from '../../odoo/crm'
 import { iconaFatturazione } from '../../odoo/fatturazione'
 import { iconaFerie } from '../../odoo/ferie'
+import { iconaFp } from '../../odoo/fp'
 import { iconaVendite } from '../../odoo/vendite'
 import { inviaOdoo, rottaOdoo } from '../../ui/comandiOdoo'
 import { GrigliaApp } from '../../ui/GrigliaApp'
@@ -84,6 +85,7 @@ export default function SchedaGestable() {
     ...(nativo && menu?.has(APP.fatturazione)
       ? [{ chiave: 'fatturazione', nome: t('fatturazione.app'), percorso: '/fatturazione' as Href, immagine: iconaFatturazione(server) }]
       : []),
+    ...(nativo && menu?.has(APP.fp) ? [{ chiave: 'fp', nome: t('fp.app'), percorso: '/fp' as Href, immagine: iconaFp(server) }] : []),
     ...(nativo && menu?.has(APP.ferie) ? [{ chiave: 'ferie', nome: t('ferie.app'), percorso: '/ferie' as Href, immagine: iconaFerie(server) }] : []),
   ]
 
