@@ -10,8 +10,14 @@
  *   `account.move.send` nella 17, `account.move.send.wizard` dalla 18 alla 20.
  *   Si legge dal server quale procedura arriva e se l'email e' pronta; in ogni
  *   altro caso la fattura si apre in Odoo Web, dove si finisce a mano;
- * - «Registra pagamento» resta in Odoo Web (la procedura dei pagamenti ha
- *   troppe varianti: banche, differenze, valute).
+ * - «Registra pagamento» = `action_register_payment` e la procedura
+ *   `account.payment.register` di Odoo (conto, importo, data, causale), poi
+ *   `action_create_payments`. Una differenza d'importo resta aperta, come la
+ *   scelta predefinita di Odoo; i casi speciali restano in Odoo Web.
+ *
+ * Allocation (modulo FP, tw_financial_planning): sulle fatture fornitore il
+ * campo `set_aside_id` dice da quale Set Aside si paga, `set_aside_journal_id`
+ * il conto su cui vive. Il pagamento propone quel conto.
  *
  * I campi si leggono dal server (fields_get) prima di usarli: unita' di misura
  * della riga `product_uom_id` (o `product_uom`), «inviata» `is_move_sent`,
@@ -111,6 +117,9 @@ type Riga = {
   payment_state: string | false
   ref?: string | false
 }
+
+/** Campi del modulo FP sulla fattura (Allocation), letti solo dove esistono. */
+const CAMPI_FP = ['set_aside_id', 'set_aside_available_amount', 'set_aside_journal_id']
 
 const CAMPI_ELENCO = ['name', 'move_type', 'partner_id', 'amount_total', 'amount_residual', 'currency_id', 'invoice_date', 'invoice_date_due', 'state', 'payment_state', 'ref']
 
@@ -272,12 +281,19 @@ export type Dettaglio = Fattura & {
   segue: boolean
   /** PDF del fornitore allegato alla fattura (message_main_attachment_id), se c'e'. */
   allegatoPdf: Id | null
+  /** Questo Odoo ha l'Allocation del modulo FP e il documento e' di un fornitore. */
+  conAllocazione: boolean
+  allocazione: [Id, string] | null
+  /** Saldo del Set Aside scelto (set_aside_available_amount), in valuta dell'azienda. */
+  saldoAllocazione: number
+  /** Conto su cui vive l'Allocation: da qui si paga (set_aside_journal_id). */
+  contoAllocazione: [Id, string] | null
   righe: RigaFattura[]
 }
 
 export async function dettaglio(server: string, id: Id): Promise<Dettaglio | null> {
   const s = await struttura(server)
-  const extra = presenti(s, ['amount_untaxed', 'amount_tax', 'invoice_payment_term_id', 'invoice_origin', 'invoice_user_id', 'narration', 'is_move_sent', 'message_is_follower', 'message_main_attachment_id', 'invoice_line_ids'])
+  const extra = presenti(s, ['amount_untaxed', 'amount_tax', 'invoice_payment_term_id', 'invoice_origin', 'invoice_user_id', 'narration', 'is_move_sent', 'message_is_follower', 'message_main_attachment_id', 'invoice_line_ids', ...CAMPI_FP])
   const [r] = await callKw<(Riga & Record<string, unknown>)[]>(server, 'account.move', 'read', [[id], [...presenti(s, CAMPI_ELENCO), ...extra]])
   if (!r) {
     return null
@@ -295,6 +311,9 @@ export async function dettaglio(server: string, id: Id): Promise<Dettaglio | nul
   const pagamento = r.invoice_payment_term_id as M2o | undefined
   const venditore = r.invoice_user_id as M2o | undefined
   const allegato = r.message_main_attachment_id as M2o | undefined
+  const fornitore = r.move_type === 'in_invoice' || r.move_type === 'in_refund'
+  const allocazione = r.set_aside_id as M2o | undefined
+  const contoAllocazione = r.set_aside_journal_id as M2o | undefined
   return {
     ...daRiga(r),
     clienteAzienda: !!p.is_company,
@@ -309,6 +328,10 @@ export async function dettaglio(server: string, id: Id): Promise<Dettaglio | nul
     inviata: !!r.is_move_sent,
     segue: !!r.message_is_follower,
     allegatoPdf: allegato && /\.pdf$/i.test(allegato[1] || '') ? allegato[0] : null,
+    conAllocazione: fornitore && s.fattura.has('set_aside_id'),
+    allocazione: allocazione || null,
+    saldoAllocazione: (r.set_aside_available_amount as number) || 0,
+    contoAllocazione: contoAllocazione || null,
     righe: righe
       .sort((a, b) => ((a.sequence as number) || 0) - ((b.sequence as number) || 0) || (a.id as number) - (b.id as number))
       .map((x) => {
@@ -426,4 +449,109 @@ export function urlPdfDaProvare(server: string, f: Pick<Dettaglio, 'id' | 'tipo'
 /** Icona dell'app Fatturazione di Odoo (quella del menu, dal modulo account). */
 export function iconaFatturazione(server: string): string {
   return `${server}/account/static/description/icon.png`
+}
+
+
+// ---------------------------------------------------------------------------
+// Allocation (modulo FP)
+// ---------------------------------------------------------------------------
+
+export type Allocazione = { id: Id; nome: string; saldo: number; conto: string }
+
+/** Le Allocation che si possono scegliere su una fattura fornitore (come il menu di Odoo). */
+export async function allocazioni(server: string): Promise<Allocazione[]> {
+  const r = await callKw<{ id: Id; name: string; available_amount: number; bank_journal_id: M2o }[]>(
+    server,
+    'financial.set.aside',
+    'search_read',
+    [[['active', '=', true], ['consume_on_bill', '=', true]], ['name', 'available_amount', 'bank_journal_id']],
+    { order: 'sequence, name' },
+  )
+  return r.map((x) => ({ id: x.id, nome: x.name, saldo: x.available_amount || 0, conto: x.bank_journal_id ? x.bank_journal_id[1] : '' }))
+}
+
+export async function cambiaAllocazione(server: string, id: Id, allocazione: Id | null): Promise<void> {
+  await callKw(server, 'account.move', 'write', [[id], { set_aside_id: allocazione || false }])
+}
+
+// ---------------------------------------------------------------------------
+// Registra pagamento
+// ---------------------------------------------------------------------------
+
+const PAGAMENTO = 'account.payment.register'
+
+/** Odoo chiede altro per questo pagamento: si finisce in Odoo Web. */
+export class PagamentoInWeb extends Error {}
+
+export type Conto = { id: Id; nome: string }
+
+export type ProposteDiPagamento = {
+  conti: Conto[]
+  conto: Id | null
+  importo: number
+  data: string
+  causale: string
+  valuta: string
+}
+
+/** Il contesto che Odoo da' alla sua finestra «Registra pagamento». */
+async function contestoPagamento(server: string, id: Id): Promise<Record<string, unknown>> {
+  const azione = await callKw<Azione>(server, 'account.move', 'action_register_payment', [[id]])
+  if (!azione || typeof azione !== 'object' || azione.res_model !== PAGAMENTO) {
+    throw new PagamentoInWeb()
+  }
+  // Il contesto di Odoo cosi' com'e': la 17 passa le righe da pagare (account.move.line), non la fattura.
+  const c = azione.context || {}
+  return c.active_model && c.active_ids ? c : { ...c, active_model: 'account.move', active_ids: [id], active_id: id }
+}
+
+/**
+ * Apre la procedura di Odoo per leggerne le proposte (conti ammessi, importo,
+ * data, causale). Se la fattura ha un'Allocation, il conto proposto e' quello
+ * dell'Allocation, quando Odoo lo ammette.
+ */
+export async function proposteDiPagamento(server: string, id: Id, contoAllocazione: Id | null): Promise<ProposteDiPagamento> {
+  const context = await contestoPagamento(server, id)
+  const campi = await callKw<Record<string, unknown>>(server, PAGAMENTO, 'fields_get', [], { attributes: ['type'] })
+  const daLeggere = ['journal_id', 'available_journal_ids', 'amount', 'payment_date', 'communication', 'currency_id'].filter((x) => x in campi)
+  const mago = await callKw<Id>(server, PAGAMENTO, 'create', [{}], { context })
+  const [w] = await callKw<Record<string, unknown>[]>(server, PAGAMENTO, 'read', [[mago], daLeggere], { context })
+  // Senza l'elenco dei conti ammessi (versioni diverse di Odoo): i conti banca e cassa dell'azienda.
+  const ammessi =
+    (w.available_journal_ids as Id[] | undefined) ||
+    (await callKw<Id[]>(server, 'account.journal', 'search', [[['type', 'in', ['bank', 'cash']]]], { context }))
+  const conti = ammessi.length
+    ? (await callKw<{ id: Id; display_name: string }[]>(server, 'account.journal', 'read', [ammessi, ['display_name']])).map((x) => ({ id: x.id, nome: x.display_name }))
+    : []
+  const predefinito = (w.journal_id as M2o) || false
+  const conto = contoAllocazione && ammessi.includes(contoAllocazione) ? contoAllocazione : predefinito ? predefinito[0] : null
+  return {
+    conti,
+    conto,
+    importo: (w.amount as number) || 0,
+    data: (w.payment_date as string) || oggi(),
+    causale: (w.communication as string) || '',
+    valuta: w.currency_id ? (w.currency_id as [Id, string])[1] : '',
+  }
+}
+
+/**
+ * Registra il pagamento con la procedura di Odoo: stessi controlli del browser
+ * (anche quelli del modulo FP sul saldo dell'Allocation). Un importo minore
+ * del dovuto lascia la fattura parzialmente pagata.
+ */
+export async function registraPagamento(
+  server: string,
+  id: Id,
+  p: { conto: Id; importo: number; data: string; causale: string },
+): Promise<void> {
+  const context = await contestoPagamento(server, id)
+  const mago = await callKw<Id>(
+    server,
+    PAGAMENTO,
+    'create',
+    [{ journal_id: p.conto, amount: p.importo, payment_date: p.data, communication: p.causale, payment_difference_handling: 'open' }],
+    { context },
+  )
+  await callKw(server, PAGAMENTO, 'action_create_payments', [[mago]], { context })
 }

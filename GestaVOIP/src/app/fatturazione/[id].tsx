@@ -16,7 +16,7 @@ import { Alert, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Tex
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { WebView } from 'react-native-webview'
 import { t } from '../../i18n'
-import { conferma, dettaglio, inviaFattura, MODELLO, urlPdfDaProvare, type Dettaglio } from '../../odoo/fatturazione'
+import { allocazioni, cambiaAllocazione, conferma, dettaglio, inviaFattura, MODELLO, urlPdfDaProvare, type Allocazione, type Dettaglio } from '../../odoo/fatturazione'
 import { urlAvatar } from '../../odoo/lavoro'
 import { segui } from '../../odoo/registro'
 import { immagineProdotto } from '../../odoo/vendite'
@@ -24,11 +24,13 @@ import { apriInOdooWeb } from '../../ui/apriRecord'
 import { Avatar } from '../../ui/Avatar'
 import { Caricamento } from '../../ui/Caricamento'
 import { Foglio } from '../../ui/Foglio'
+import { FoglioPagamento } from '../../ui/FoglioPagamento'
 import { chiamaNumero } from '../../ui/chiama'
 import { data } from '../../ui/formatoCrm'
 import { coloreStato, diCliente, importo, quantita, testoStato, testoTipo } from '../../ui/formatoFatturazione'
 import { Pulsante } from '../../ui/Pulsante'
 import { Registro } from '../../ui/Registro'
+import { SceltaElenco } from '../../ui/SceltaElenco'
 import { Testata } from '../../ui/Testata'
 import { raggio, spazio, useColori } from '../../ui/tema'
 import { useApp } from '../../voip/Contesto'
@@ -62,6 +64,9 @@ export default function SchedaFattura() {
   const [occupato, setOccupato] = useState('')
   /** Il PDF aperto nel foglio «Vedi PDF» (file nella cache del telefono). */
   const [pdf, setPdf] = useState('')
+  const [pagamento, setPagamento] = useState(false)
+  /** Le Allocation (modulo FP) da scegliere; null = foglio chiuso. */
+  const [elencoAllocazioni, setElencoAllocazioni] = useState<Allocazione[] | null>(null)
 
   const ricarica = useCallback(async () => {
     if (!server || !id) {
@@ -197,6 +202,26 @@ export default function SchedaFattura() {
     }
   }
 
+  async function apriAllocazioni() {
+    try {
+      setElencoAllocazioni(await allocazioni(server))
+    } catch (e) {
+      errore(t('fatturazione.nonSalvato'), e)
+    }
+  }
+
+  async function scegliAllocazione(ids: number[]) {
+    if (!f) {
+      return
+    }
+    try {
+      await cambiaAllocazione(server, f.id, ids[0] || null)
+      await ricarica()
+    } catch (e) {
+      errore(t('fatturazione.nonSalvato'), e)
+    }
+  }
+
   async function vediPdf() {
     if (!f) {
       return
@@ -309,6 +334,30 @@ export default function SchedaFattura() {
           {f.venditore ? <Campo etichetta={t('fatturazione.venditore')} valore={f.venditore[1]} /> : null}
         </Sezione>
 
+        {/* Allocation (modulo FP): da quale Set Aside e da quale conto si paga */}
+        {f.conAllocazione ? (
+          <Sezione titolo={t('fatturazione.allocazione')}>
+            <Pressable
+              onPress={f.stato === 'annullata' ? undefined : () => void apriAllocazioni()}
+              disabled={f.stato === 'annullata'}
+              style={s.riga}
+              accessibilityRole="button"
+              accessibilityLabel={t('fatturazione.cambiaAllocazione')}
+            >
+              <Ionicons name="wallet-outline" size={22} color={c.primario} />
+              <Text style={[s.valore, { color: f.allocazione ? c.testo : c.testo3, flex: 1 }]} numberOfLines={2}>
+                {f.allocazione ? f.allocazione[1] : t('fatturazione.senzaAllocazione')}
+              </Text>
+              {f.allocazione ? <PillolaSaldo saldo={f.saldoAllocazione} serve={daPagare ? f.residuo : 0} valuta={f.valuta} /> : null}
+              {f.stato !== 'annullata' ? <Ionicons name="chevron-forward" size={18} color={c.testo3} /> : null}
+            </Pressable>
+            {f.allocazione && daPagare && f.saldoAllocazione < f.residuo ? (
+              <Text style={[s.sotto, { color: c.rosso }]}>{t('fatturazione.saldoNonBasta')}</Text>
+            ) : null}
+            {f.contoAllocazione ? <Campo etichetta={t('fatturazione.contoPagamento')} valore={f.contoAllocazione[1]} /> : null}
+          </Sezione>
+        ) : null}
+
         {/* Righe */}
         <Sezione titolo={t('fatturazione.righe')}>
           {f.righe.length ? (
@@ -366,7 +415,7 @@ export default function SchedaFattura() {
           {registrata && cliente && f.stato !== 'stornata' ? (
             <Pulsante testo={f.inviata ? t('fatturazione.inviaDiNuovo') : t('fatturazione.inviaEmail')} variante={f.inviata ? 'tenue' : 'primario'} occupato={occupato === 'invia'} onPress={() => void invia()} />
           ) : null}
-          {daPagare ? <Pulsante testo={t('fatturazione.registraPagamento')} variante="tenue" icona="arrow-forward-circle" onPress={() => apriInOdooWeb(router, MODELLO, f.id)} /> : null}
+          {daPagare ? <Pulsante testo={t('fatturazione.registraPagamento')} variante={cliente ? 'tenue' : 'primario'} icona="card-outline" onPress={() => setPagamento(true)} /> : null}
           {Platform.OS === 'ios' && (righeProdotto.length || f.allegatoPdf) ? (
             <>
               <Pulsante testo={t('fatturazione.vediPdf')} variante="tenue" icona="document-text-outline" occupato={occupato === 'vedi'} onPress={() => void vediPdf()} />
@@ -381,6 +430,26 @@ export default function SchedaFattura() {
 
         <Pulsante testo={t('fatturazione.apriInOdoo')} variante="tenue" icona="arrow-forward-circle" onPress={() => apriInOdooWeb(router, MODELLO, f.id)} />
       </ScrollView>
+      {/* Montato a ogni apertura: le proposte di Odoo si rileggono ogni volta. */}
+      {pagamento ? (
+        <FoglioPagamento
+          aperto
+          server={server}
+          fattura={f}
+          chiudi={() => setPagamento(false)}
+          registrato={() => void ricarica()}
+          inWeb={() => apriInOdooWeb(router, MODELLO, f.id)}
+        />
+      ) : null}
+      <SceltaElenco
+        aperto={!!elencoAllocazioni}
+        titolo={t('fatturazione.allocazione')}
+        voci={(elencoAllocazioni || []).map((x) => ({ id: x.id, nome: x.conto ? `${x.nome} · ${x.conto}` : x.nome }))}
+        scelte={f.allocazione ? [f.allocazione[0]] : []}
+        vuota={t('fatturazione.senzaAllocazione')}
+        chiudi={() => setElencoAllocazioni(null)}
+        scegli={(ids) => void scegliAllocazione(ids)}
+      />
       <Foglio aperto={!!pdf} titolo={f.nome || t('fatturazione.documento')} chiudi={() => setPdf('')} fatto={t('comune.chiudi')}>
         {pdf ? (
           <WebView
@@ -404,6 +473,22 @@ function Sezione({ titolo, children }: { titolo?: string; children: ReactNode })
     <View style={[s.sezione, { backgroundColor: c.superficie, borderColor: c.bordo }]}>
       {titolo ? <Text style={[s.sezioneTitolo, { color: c.testo2 }]}>{titolo}</Text> : null}
       {children}
+    </View>
+  )
+}
+
+/**
+ * Quanto c'e' nell'Allocation: verde se basta per quanto resta da pagare,
+ * ambra se basta solo in parte, rosso se e' vuota o in negativo.
+ */
+function PillolaSaldo({ saldo, serve, valuta }: { saldo: number; serve: number; valuta: string }) {
+  const c = useColori()
+  const [sfondo, testo] = saldo <= 0 ? [c.rossoTenue, c.rosso] : saldo < serve ? [c.ambraTenue, c.ambra] : [c.verdeTenue, c.verde]
+  return (
+    <View style={[s.pillola, s.pillolaSaldo, { backgroundColor: sfondo }]} accessibilityLabel={t('fatturazione.saldoAllocazione', { importo: importo(saldo, valuta) })}>
+      <Text style={[s.pillolaTesto, { color: testo }]} numberOfLines={1}>
+        {importo(saldo, valuta)}
+      </Text>
     </View>
   )
 }
@@ -444,6 +529,7 @@ const s = StyleSheet.create({
   pillole: { flexDirection: 'row', alignItems: 'center', gap: spazio.s },
   pillola: { paddingHorizontal: 10, height: 26, borderRadius: 13, justifyContent: 'center' },
   pillolaTesto: { fontSize: 13, fontWeight: '700' },
+  pillolaSaldo: { flexShrink: 0 },
   grande: { fontSize: 30, fontWeight: '800', letterSpacing: -0.5, marginTop: spazio.xs },
   sezione: { padding: spazio.m, borderRadius: raggio.l, borderWidth: StyleSheet.hairlineWidth, gap: spazio.s },
   sezioneTitolo: { fontSize: 13, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.5 },
