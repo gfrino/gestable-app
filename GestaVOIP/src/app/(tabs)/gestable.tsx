@@ -1,5 +1,5 @@
 /**
- * Scheda GestABLE: le app di Odoo rifatte per il telefono (Helpdesk, CRM, Vendite, Fatturazione, FP e Ferie;
+ * Scheda GestABLE: le app di Odoo rifatte per il telefono (Helpdesk, CRM, Vendite, Fatturazione, FP, Ferie e Presenze;
  * Spese, Messaggi e Attivita' stanno nel menu ☰). Compaiono solo quelle che
  * l'utente ha in Odoo; le stesse app spariscono dalla griglia di Odoo. Il menu ≡ in alto a destra e'
  * quello della scheda Odoo (voci dell'account) con in cima «Odoo Web».
@@ -19,6 +19,7 @@ import { iconaCrm } from '../../odoo/crm'
 import { iconaFatturazione } from '../../odoo/fatturazione'
 import { iconaFerie } from '../../odoo/ferie'
 import { iconaFp } from '../../odoo/fp'
+import { iconaPresenze, presenzePossibili, presenzeSalvate } from '../../odoo/presenze'
 import { iconaVendite } from '../../odoo/vendite'
 import { inviaOdoo, rottaOdoo } from '../../ui/comandiOdoo'
 import { GrigliaApp } from '../../ui/GrigliaApp'
@@ -62,12 +63,17 @@ export default function SchedaGestable() {
   const [pannello, setPannello] = useState<DatiPannello | null>(null)
   const [ordineSalvato, setOrdineSalvato] = useState<string[]>(() => leggi<string[]>(server, uid, 'gestable-ordine') || [])
   const [modifica, setModifica] = useState(false)
+  // Presenze: anche senza il menu (il dipendente normale non lo vede), se l'utente puo' timbrare.
+  const [presenze, setPresenze] = useState(() => presenzeSalvate(server, uid))
 
   useFocusEffect(
     useCallback(() => {
       if (server && uid) {
         menuOdoo(server, false, uid)
           .then((m) => m && setMenu(m))
+          .catch(() => undefined)
+        presenzePossibili(server, uid)
+          .then((ok) => ok !== null && setPresenze(ok))
           .catch(() => undefined)
       }
       // Uscendo dalla scheda si esce anche dalla modifica dell'ordine.
@@ -87,6 +93,9 @@ export default function SchedaGestable() {
       : []),
     ...(nativo && menu?.has(APP.fp) ? [{ chiave: 'fp', nome: t('fp.app'), percorso: '/fp' as Href, immagine: iconaFp(server) }] : []),
     ...(nativo && menu?.has(APP.ferie) ? [{ chiave: 'ferie', nome: t('ferie.app'), percorso: '/ferie' as Href, immagine: iconaFerie(server) }] : []),
+    ...(nativo && (presenze || menu?.has(APP.presenze))
+      ? [{ chiave: 'presenze', nome: t('presenze.app'), percorso: '/presenze' as Href, immagine: iconaPresenze(server) }]
+      : []),
   ]
 
   // Nell'ordine scelto dall'utente; le app nuove in fondo, nell'ordine di sempre.

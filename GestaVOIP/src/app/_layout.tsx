@@ -64,6 +64,7 @@ function Navigazione() {
           <Stack.Screen name="fatturazione/[id]" />
           <Stack.Screen name="fatturazione/pagamenti" />
           <Stack.Screen name="fatturazione/pagamento/[id]" />
+          <Stack.Screen name="presenze/index" />
           <Stack.Screen name="fp/index" />
           <Stack.Screen name="fp/elenco" />
           <Stack.Screen name="fp/[id]" />

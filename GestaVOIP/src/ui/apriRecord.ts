@@ -1,6 +1,6 @@
 /**
  * Apre un documento di Odoo da una notifica o da un'attivita': la schermata
- * nativa dell'app se c'e' (CRM, Vendite, Fatturazione, FP, Helpdesk, Ferie, Spese, Contatti, Calendario,
+ * nativa dell'app se c'e' (CRM, Vendite, Fatturazione, FP, Helpdesk, Ferie, Presenze, Spese, Contatti, Calendario,
  * chat), altrimenti il documento nella vista di Odoo Web.
  *
  * La vista di Odoo e' una scheda (nascosta): da una schermata aperta sopra le
@@ -51,6 +51,9 @@ function nativa(router: Router, modello: string, id: number, extra: Extra): bool
       return true
     case 'hr.leave':
       router.push('/ferie')
+      return true
+    case 'hr.attendance':
+      router.push('/presenze')
       return true
     case 'hr.expense':
       if (!spesePossibili) {
