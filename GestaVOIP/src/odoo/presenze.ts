@@ -203,3 +203,76 @@ export function oreDi(x: Timbratura, ora: Date): number {
 export function giornoDi(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
+
+// ------------------------------------------------------------------ modifica
+
+/** Una timbratura sola, per la schermata di modifica; null se non c'e' piu' o non si vede. */
+export async function leggiTimbratura(server: string, id: Id): Promise<Timbratura | null> {
+  const r = await cerca(server, [['id', '=', id]], 1)
+  return r[0] || null
+}
+
+/** Quale controllo dei permessi ha il server: `has_access` (Odoo 18 in su) o i due di Odoo 17. */
+const apiAccesso = new Map<string, 'has_access' | 'check'>()
+
+function diRete(e: unknown): boolean {
+  return e instanceof ErroreOdoo && (e.tipo === 'rete' || e.tipo === 'sessione' || e.tipo === 'occupato')
+}
+
+/**
+ * Odoo permette `op` su tutte queste timbrature? Lo decide Odoo con le sue
+ * regole (diritti del gruppo e regole sui record: il responsabile solo per i
+ * suoi dipendenti, in Odoo 20 anche il dipendente sulle sue). Con [] si
+ * chiede solo se il gruppo dell'utente puo' farlo in generale.
+ */
+async function puo(server: string, ids: Id[], op: 'write' | 'unlink'): Promise<boolean> {
+  const api = apiAccesso.get(server)
+  if (api !== 'check') {
+    try {
+      const ok = await callKw<boolean>(server, MODELLO_PRESENZA, 'has_access', [ids, op])
+      apiAccesso.set(server, 'has_access')
+      return !!ok
+    } catch (e) {
+      if (diRete(e)) throw e
+      if (api === 'has_access') return false
+      apiAccesso.set(server, 'check') // Odoo 17: has_access non esiste
+    }
+  }
+  try {
+    if (!(await callKw<boolean>(server, MODELLO_PRESENZA, 'check_access_rights', [op], { raise_exception: false }))) return false
+    if (ids.length) await callKw(server, MODELLO_PRESENZA, 'check_access_rule', [ids, op])
+    return true
+  } catch (e) {
+    if (diRete(e)) throw e
+    return false
+  }
+}
+
+/** Le timbrature, fra queste, che l'utente puo' modificare (insieme vuoto se nessuna o se non si sa). */
+export async function modificabili(server: string, ids: Id[]): Promise<Set<Id>> {
+  try {
+    if (!ids.length || !(await puo(server, [], 'write'))) return new Set()
+    if (await puo(server, ids, 'write')) return new Set(ids)
+    // Solo alcune (es. il responsabile: quelle dei suoi dipendenti).
+    const si = await Promise.all(ids.map((id) => puo(server, [id], 'write').catch(() => false)))
+    return new Set(ids.filter((_, i) => si[i]))
+  } catch {
+    return new Set()
+  }
+}
+
+export type PermessiTimbratura = { modifica: boolean; elimina: boolean }
+
+export async function permessiTimbratura(server: string, id: Id): Promise<PermessiTimbratura> {
+  const [modifica, elimina] = await Promise.all([puo(server, [id], 'write'), puo(server, [id], 'unlink')])
+  return { modifica, elimina }
+}
+
+/** Nuova entrata e uscita (null = ancora al lavoro). Odoo controlla sovrapposizioni e ordine. */
+export async function salvaTimbratura(server: string, id: Id, entrata: Date, uscita: Date | null): Promise<void> {
+  await callKw(server, MODELLO_PRESENZA, 'write', [[id], { check_in: aUtc(entrata), check_out: uscita ? aUtc(uscita) : false }])
+}
+
+export async function eliminaTimbratura(server: string, id: Id): Promise<void> {
+  await callKw(server, MODELLO_PRESENZA, 'unlink', [[id]])
+}

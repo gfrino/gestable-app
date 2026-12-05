@@ -7,7 +7,7 @@
 
 import Ionicons from '@expo/vector-icons/Ionicons'
 import * as Haptics from 'expo-haptics'
-import { useFocusEffect } from 'expo-router'
+import { useFocusEffect, useRouter } from 'expo-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
@@ -16,6 +16,7 @@ import { leggi, scrivi } from '../../odoo/archivio'
 import {
   giornoDi,
   mieTimbrature,
+  modificabili,
   oreDi,
   presentiOra,
   statoPresenza,
@@ -76,6 +77,7 @@ function ripristina(c: Copia | null): Copia | null {
 
 export default function SchermataPresenze() {
   const c = useColori()
+  const router = useRouter()
   const { sessione } = useApp()
   const server = sessione?.server || ''
   const uid = sessione?.utente.uid || 0
@@ -83,6 +85,8 @@ export default function SchermataPresenze() {
   const [stato, setStato] = useState<StatoPresenza | null | undefined>(copia ? copia.stato : undefined)
   const [storico, setStorico] = useState<Timbratura[] | null>(copia?.storico ?? null)
   const [presenti, setPresenti] = useState<Timbratura[]>([])
+  /** Le timbrature che Odoo lascia modificare a questo utente. */
+  const [editabili, setEditabili] = useState<Set<number>>(() => new Set())
   const [errore, setErrore] = useState('')
   const [ricarica, setRicarica] = useState(false)
   const [occupato, setOccupato] = useState(false)
@@ -101,6 +105,7 @@ export default function SchermataPresenze() {
       setAdesso(new Date())
       scrivi(server, uid, 'presenze', { stato: st, storico: st2 })
       setErrore('')
+      setEditabili(await modificabili(server, [...(st2 || []).slice(0, 60).map((x) => x.id), ...altri.map((x) => x.id)]))
     } catch (e) {
       setErrore(e instanceof Error ? e.message : String(e))
       setStato((x) => (x === undefined ? null : x))
@@ -205,6 +210,8 @@ export default function SchermataPresenze() {
     )
   }
 
+  const apri = (id: number) => router.push({ pathname: '/presenze/[id]', params: { id: String(id) } })
+
   const ultimaUscita = !presente ? (storico || []).find((x) => x.uscita)?.uscita || null : null
   const coloreTasto = presente ? c.rosso : c.verde
   const loc = locale()
@@ -275,6 +282,7 @@ export default function SchermataPresenze() {
 
         {/* Ultimi giorni */}
         <Text style={[s.titoloSezione, { color: c.testo2 }]}>{t('presenze.ultime')}</Text>
+        {(storico || []).some((x) => editabili.has(x.id)) ? <Text style={[s.suggerimento, { color: c.testo3 }]}>{t('presenze.toccaPerModificare')}</Text> : null}
         <View style={[s.scheda, s.senzaPadding, { backgroundColor: c.superficie, borderColor: c.bordo }]}>
           {storico === null ? (
             <Text style={[s.vuoto, { color: c.testo3 }]}>{t('presenze.nonLeggibili')}</Text>
@@ -291,7 +299,14 @@ export default function SchermataPresenze() {
                   .slice()
                   .reverse()
                   .map((x) => (
-                    <View key={x.id} style={s.timbratura}>
+                    <Pressable
+                      key={x.id}
+                      onPress={() => apri(x.id)}
+                      disabled={!editabili.has(x.id)}
+                      style={({ pressed }) => [s.timbratura, editabili.has(x.id) && s.timbraturaTocco, pressed && { opacity: 0.6 }]}
+                      accessibilityRole={editabili.has(x.id) ? 'button' : undefined}
+                      accessibilityHint={editabili.has(x.id) ? t('presenze.modifica') : undefined}
+                    >
                       <Ionicons name={x.uscita ? 'time-outline' : 'radio-button-on'} size={16} color={x.uscita ? c.testo3 : c.verde} />
                       <Text style={[s.orari, { color: c.testo2, flex: 1 }]} numberOfLines={1}>
                         {`${ora(x.entrata)} → ${x.uscita ? ora(x.uscita) : t('presenze.inCorso')}`}
@@ -299,7 +314,8 @@ export default function SchermataPresenze() {
                       <Text style={[s.orari, { color: c.testo3 }]} numberOfLines={1}>
                         {durata(oreDi(x, adesso))}
                       </Text>
-                    </View>
+                      {editabili.has(x.id) ? <Ionicons name="chevron-forward" size={16} color={c.testo3} /> : null}
+                    </Pressable>
                   ))}
                 {g.straordinario > 0.01 ? <Text style={[s.straordinario, { color: c.ambra }]}>{t('presenze.straordinario', { durata: durata(g.straordinario) })}</Text> : null}
               </View>
@@ -315,7 +331,13 @@ export default function SchermataPresenze() {
             <Text style={[s.titoloSezione, { color: c.testo2 }]}>{`${t('presenze.presentiOra')} · ${presenti.length}`}</Text>
             <View style={[s.scheda, s.senzaPadding, { backgroundColor: c.superficie, borderColor: c.bordo }]}>
               {presenti.map((x, i) => (
-                <View key={x.id} style={[s.persona, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.bordo }]}>
+                <Pressable
+                  key={x.id}
+                  onPress={() => apri(x.id)}
+                  disabled={!editabili.has(x.id)}
+                  style={({ pressed }) => [s.persona, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.bordo }, pressed && { opacity: 0.6 }]}
+                  accessibilityRole={editabili.has(x.id) ? 'button' : undefined}
+                >
                   <Avatar url={x.dipendenteId ? urlFotoDipendente(server, x.dipendenteId) : undefined} nome={x.dipendente} lato={40} />
                   <View style={{ flex: 1 }}>
                     <Text style={[s.personaNome, { color: c.testo }]} numberOfLines={1}>
@@ -326,7 +348,8 @@ export default function SchermataPresenze() {
                     </Text>
                   </View>
                   <Text style={[s.orari, { color: c.testo3 }]}>{durata(oreDi(x, adesso))}</Text>
-                </View>
+                  {editabili.has(x.id) ? <Ionicons name="chevron-forward" size={18} color={c.testo3} /> : null}
+                </Pressable>
               ))}
             </View>
           </>
@@ -367,6 +390,8 @@ const s = StyleSheet.create({
   giornoTitolo: { fontSize: 16, fontWeight: '700', flexShrink: 1, textTransform: 'capitalize' },
   giornoTotale: { fontSize: 15, fontWeight: '700' },
   timbratura: { flexDirection: 'row', alignItems: 'center', gap: spazio.s },
+  timbraturaTocco: { minHeight: 36 },
+  suggerimento: { fontSize: 13, marginTop: -spazio.s },
   orari: { fontSize: 14, fontVariant: ['tabular-nums'], flexShrink: 1 },
   straordinario: { fontSize: 13, fontWeight: '700' },
   vuoto: { fontSize: 15, padding: spazio.l, textAlign: 'center' },
