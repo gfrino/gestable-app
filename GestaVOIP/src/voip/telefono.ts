@@ -14,7 +14,8 @@
  */
 
 import * as Device from 'expo-device'
-import { AppState, Platform, type NativeEventSubscription } from 'react-native'
+import * as SecureStore from 'expo-secure-store'
+import { AppState, Linking, Platform, type NativeEventSubscription } from 'react-native'
 import { AudioDevice, Call, CallInvite, Voice } from '@twilio/voice-react-native-sdk'
 import { t } from '../i18n'
 import { ErroreOdoo } from '../odoo/client'
@@ -84,6 +85,8 @@ export type StatoTelefono = {
   chiamata: Chiamata | null
   audio: AudioDevice[]
   audioScelto: AudioDevice | null
+  /** Impostazione di questo telefono: le chiamate fatte dall'app escono dalla linea del cellulare, non da GestABLE. */
+  lineaCellulare: boolean
 }
 
 type Ascoltatore = (stato: StatoTelefono) => void
@@ -97,6 +100,14 @@ const STATO_INIZIALE: StatoTelefono = {
   chiamata: null,
   audio: [],
   audioScelto: null,
+  lineaCellulare: false,
+}
+
+const CHIAVE_LINEA = 'gestavoip.lineaCellulare'
+
+/** Un interno di un collega (poche cifre) si chiama sempre con GestABLE: dalla linea del cellulare non esiste. */
+function eInterno(numero: string): boolean {
+  return numero.replace(/\D/g, '').length < 6 && !numero.startsWith('+')
 }
 
 function etichetta(): string {
@@ -118,6 +129,35 @@ export class Telefono {
   private avviato = false
   private generazione = 0
   suSessioneScaduta: (() => void) | null = null
+
+  constructor() {
+    SecureStore.getItemAsync(CHIAVE_LINEA)
+      .then((v) => this.aggiorna({ lineaCellulare: v === '1' }))
+      .catch(() => undefined)
+  }
+
+  impostaLineaCellulare(valore: boolean) {
+    this.aggiorna({ lineaCellulare: valore })
+    SecureStore.setItemAsync(CHIAVE_LINEA, valore ? '1' : '0').catch(() => {
+      // resta per questa sessione
+    })
+  }
+
+  /**
+   * Chiamata partita da una schermata dell'app (tastierino, contatti, recenti, Odoo): con
+   * l'impostazione «Chiama con il cellulare» la fa il telefono con la sua SIM, altrimenti GestABLE.
+   * CarPlay, Siri e i Recenti di iOS passano da chiama(): restano su GestABLE.
+   */
+  async chiamaDaApp(numero: string, nome = '') {
+    if (this.stato.lineaCellulare && !eInterno(numero)) {
+      const pulito = numero.replace(/[^\d+*#]/g, '')
+      if (pulito) {
+        await Linking.openURL(`tel:${pulito}`)
+      }
+      return
+    }
+    await this.chiama(numero, nome)
+  }
 
   osserva(fn: Ascoltatore): () => void {
     this.ascoltatori.add(fn)
@@ -352,7 +392,7 @@ export class Telefono {
       }
     }
     this.sessione = null
-    this.aggiorna({ ...STATO_INIZIALE })
+    this.aggiorna({ ...STATO_INIZIALE, lineaCellulare: this.stato.lineaCellulare })
   }
 
   // ------------------------------------------------------------------

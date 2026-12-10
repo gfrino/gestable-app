@@ -15,6 +15,10 @@
 
 const PLUGIN_SOLO_ANDROID = ['./plugins/firebase-android']
 
+// Il tono di chiamata su iPhone (plugins/tono-chiamata-ios.js) aggiunge solo un file audio al bundle:
+// il codice JavaScript non lo usa, quindi build con e senza il file accettano gli stessi aggiornamenti.
+const PLUGIN_FUORI_IMPRONTA = [...PLUGIN_SOLO_ANDROID, './plugins/tono-chiamata-ios']
+
 function senzaFirebaseAndroid(testo) {
   const config = JSON.parse(testo)
   if (config.android) {
@@ -25,7 +29,7 @@ function senzaFirebaseAndroid(testo) {
     config.extra.firebase = !!(config.ios && config.ios.googleServicesFile)
   }
   if (Array.isArray(config.plugins)) {
-    config.plugins = config.plugins.filter((p) => !PLUGIN_SOLO_ANDROID.includes(Array.isArray(p) ? p[0] : p))
+    config.plugins = config.plugins.filter((p) => !PLUGIN_FUORI_IMPRONTA.includes(Array.isArray(p) ? p[0] : p))
   }
   // L'originale e' gia' ordinato: JSON.parse conserva l'ordine delle chiavi.
   return JSON.stringify(config)
@@ -35,7 +39,7 @@ function senzaFirebaseAndroid(testo) {
 module.exports = {
   sourceSkips: ['ExpoConfigVersions'],
   // .easignore decide solo cosa caricare su EAS (serve a portarci google-services.json).
-  ignorePaths: ['plugins/firebase-android.js', '.easignore', '../.easignore'],
+  ignorePaths: ['plugins/firebase-android.js', 'plugins/tono-chiamata-ios.js', '.easignore', '../.easignore'],
   fileHookTransform: (source, chunk) => {
     if (source.type === 'contents' && source.id === 'expoConfig' && typeof chunk === 'string') {
       return senzaFirebaseAndroid(chunk)

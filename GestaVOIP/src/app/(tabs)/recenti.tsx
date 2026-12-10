@@ -90,7 +90,7 @@ export default function Recenti() {
       return
     }
     try {
-      await telefono.chiama(v.caller_number, v.partner_id ? v.partner_id[1] : '')
+      await telefono.chiamaDaApp(v.caller_number, v.partner_id ? v.partner_id[1] : '')
     } catch (e) {
       Alert.alert(t('schede.chiamataNonPartita'), e instanceof Error ? e.message : String(e))
     }

@@ -61,7 +61,7 @@ function aggiornamento(): string {
 export default function Impostazioni() {
   const c = useColori()
   const { sessione, esci } = useApp()
-  const { disponibile } = useTelefono()
+  const { disponibile, lineaCellulare } = useTelefono()
   const { scelta, cambia } = useLingua()
   const { aspetto, cambia: cambiaAspetto } = useAspetto()
   const scuro = useColorScheme() === 'dark'
@@ -227,6 +227,18 @@ export default function Impostazioni() {
                   value={!!pref?.inbound_ring}
                   onValueChange={centralino}
                   disabled={!pref}
+                  trackColor={{ true: c.primario }}
+                />
+              </Riga>
+              <View style={[s.sep, { backgroundColor: c.bordo }]} />
+              <Riga
+                c={c}
+                titolo={t('impostazioni.lineaCellulare')}
+                testo={lineaCellulare ? t('impostazioni.lineaCellulareSi') : t('impostazioni.lineaCellulareNo')}
+              >
+                <Switch
+                  value={lineaCellulare}
+                  onValueChange={(v) => telefono.impostaLineaCellulare(v)}
                   trackColor={{ true: c.primario }}
                 />
               </Riga>

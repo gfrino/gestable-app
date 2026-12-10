@@ -165,7 +165,7 @@ function Tastierino() {
     }
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)
     try {
-      await telefono.chiama(numero, scelto?.name || '')
+      await telefono.chiamaDaApp(numero, scelto?.name || '')
       setTesto('')
       setScelto(null)
     } catch (e) {

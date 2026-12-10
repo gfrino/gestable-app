@@ -10,7 +10,7 @@ export function chiamaNumero(sessione: Sessione | null, numero: string, nome = '
     return
   }
   if (conTelefono(sessione)) {
-    telefono.chiama(numero, nome).catch((e) => Alert.alert(t('telefono.nonPartita'), e instanceof Error ? e.message : String(e)))
+    telefono.chiamaDaApp(numero, nome).catch((e) => Alert.alert(t('telefono.nonPartita'), e instanceof Error ? e.message : String(e)))
   } else {
     Linking.openURL(`tel:${numero.replace(/\s+/g, '')}`).catch(() => undefined)
   }

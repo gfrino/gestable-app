@@ -40,7 +40,7 @@ export default function SchedaOdoo() {
       chiama={
         conTelefono(sessione)
           ? (numero) => {
-              telefono.chiama(numero).catch((e) => Alert.alert(t('schede.chiamataNonPartita'), e instanceof Error ? e.message : String(e)))
+              telefono.chiamaDaApp(numero).catch((e) => Alert.alert(t('schede.chiamataNonPartita'), e instanceof Error ? e.message : String(e)))
             }
           : undefined
       }

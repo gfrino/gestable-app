@@ -44,7 +44,7 @@ module.exports = {
     slug: 'gestavoip',
     owner: 'ticinoweb',
     scheme: 'gestavoip',
-    version: '1.5.0',
+    version: '1.5.1',
     orientation: 'portrait',
 
     // Aggiornamenti OTA (EAS Update): il JavaScript nuovo arriva senza una
@@ -64,7 +64,7 @@ module.exports = {
 
     ios: {
       bundleIdentifier: IDENTIFICATIVO,
-      buildNumber: '18',
+      buildNumber: '19',
       // La «G» di GestABLE: chiara, scura (sfondo del sistema) e tinta.
       icon: {
         light: './assets/icona-gestable.png',
@@ -140,6 +140,8 @@ module.exports = {
       './plugins/ciclo-scene-ios',
       // Siri, Recenti di iOS e CarPlay (dopo ciclo-scene-ios, che riscrive il manifest delle scene).
       './plugins/carplay-siri',
+      // Tono mentre l'altro non ha ancora risposto: la libreria Twilio lo cerca nel bundle iOS.
+      './plugins/tono-chiamata-ios',
       // Notifiche dei messaggi (modulo tw_gestable_mobile): solo iPhone. Su Android
       // la libreria e' esclusa (package.json, expo.autolinking): il suo ricevitore
       // Firebase toglierebbe a Twilio le chiamate in arrivo.
