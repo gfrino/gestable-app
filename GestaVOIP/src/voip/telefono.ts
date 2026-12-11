@@ -124,6 +124,8 @@ type Corrente = {
   chiusa: boolean
   attesaInvito: ReturnType<typeof setTimeout> | null
   controlloSquillo: ReturnType<typeof setInterval> | null
+  /** Pausa o ripresa chiesta mentre JsSIP non poteva ancora mandare il re-INVITE. */
+  riprovaAttesa?: ReturnType<typeof setTimeout> | null
 }
 
 const CHIAVE_LINEA = 'gestavoip.lineaCellulare'
@@ -785,6 +787,10 @@ export class Telefono {
       clearTimeout(c.attesaInvito)
       c.attesaInvito = null
     }
+    if (c.riprovaAttesa) {
+      clearTimeout(c.riprovaAttesa)
+      c.riprovaAttesa = null
+    }
   }
 
   /** Annullata dal centralino (notifica voipai_cancel o annullamento nativo su iPhone). */
@@ -1113,17 +1119,40 @@ export class Telefono {
     this.aggiornaChiamata({ muto: si })
   }
 
-  private applicaAttesa(uuid: string, si: boolean) {
+  /**
+   * Pausa o ripresa sulla linea SIP. JsSIP rifiuta in silenzio (false) se un re-INVITE e'
+   * ancora in corso, per esempio ripresa subito dopo la pausa: prima la schermata diceva
+   * «ripresa» ma la chiamata restava in pausa sul centralino, muta. Ora si riprova finche'
+   * JsSIP puo' (fino a 8 s); la schermata segue lo stato vero della sessione.
+   */
+  private applicaAttesa(uuid: string, si: boolean, tentativo = 0) {
     const c = this.corrente
-    if (!c || c.uuid !== uuid || !c.sessione || this.stato.chiamata?.attesa === si) {
+    if (!c || c.uuid !== uuid || !c.sessione || c.chiusa) {
       return
     }
-    if (si) {
-      c.sessione.hold()
-    } else {
-      c.sessione.unhold()
+    if (c.riprovaAttesa) {
+      clearTimeout(c.riprovaAttesa)
+      c.riprovaAttesa = null
     }
-    this.aggiornaChiamata({ attesa: si })
+    const sessione = c.sessione
+    if (sessione.isOnHold().local === si) {
+      this.aggiornaChiamata({ attesa: si })
+      return
+    }
+    const fatto = si ? sessione.hold() : sessione.unhold()
+    if (fatto) {
+      this.aggiornaChiamata({ attesa: si })
+      return
+    }
+    if (tentativo < 26 && sessione.isEstablished()) {
+      c.riprovaAttesa = setTimeout(() => this.applicaAttesa(uuid, si, tentativo + 1), 300)
+      return
+    }
+    segnalaErrore(new Error(si ? 'pausa non riuscita' : 'ripresa non riuscita'), 'attesa SIP')
+    // CallKit torna allo stato vero, cosi' il tasto si puo' ripremere.
+    const vero = sessione.isOnHold().local
+    this.aggiornaChiamata({ attesa: vero })
+    sistema.attesa(c.uuid, vero)
   }
 
   async muto() {
