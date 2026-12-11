@@ -19,7 +19,7 @@ import { schedaContatto, type SchedaContatto } from '../voip/api'
 import { useApp, useTelefono } from '../voip/Contesto'
 import { telefono, type Fase, type UscitaAudio } from '../voip/telefono'
 import { useDavanti } from '../ui/davanti'
-import { MarchioVoipTel } from '../ui/MarchioVoipTel'
+import { MarchioOperatore } from '../ui/MarchioOperatore'
 import { coloriChiamata, raggio, spazio, type Colori } from '../ui/tema'
 
 // Chiavi dei testi, tradotti al momento di mostrarli (la lingua puo' cambiare).
@@ -387,7 +387,7 @@ export default function SchermataChiamata() {
       )}
 
       <View style={s.marchio}>
-        <MarchioVoipTel colore={c.testo3} altezza={18} />
+        <MarchioOperatore colore={c.testo3} altezza={18} />
       </View>
       </View>
 

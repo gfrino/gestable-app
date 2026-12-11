@@ -33,7 +33,7 @@ import {
 } from '../ui/Aspetto'
 import { useDisponibili } from '../ui/disponibili'
 import { Pulsante } from '../ui/Pulsante'
-import { MarchioVoipTel } from '../ui/MarchioVoipTel'
+import { MarchioOperatore } from '../ui/MarchioOperatore'
 import { Testata } from '../ui/Testata'
 import { raggio, spazio, useColori, type Colori } from '../ui/tema'
 
@@ -455,7 +455,7 @@ export default function Impostazioni() {
         </Text>
         {telefonoAttivo ? (
           <View style={s.marchio}>
-            <MarchioVoipTel colore={c.testo3} altezza={18} />
+            <MarchioOperatore colore={c.testo3} altezza={18} />
           </View>
         ) : null}
       </ScrollView>

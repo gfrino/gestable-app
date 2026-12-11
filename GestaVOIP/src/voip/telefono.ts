@@ -83,8 +83,10 @@ export type StatoTelefono = {
   audio: UscitaAudio[]
   /** Impostazione di questo telefono: le chiamate fatte dall'app escono dalla linea del cellulare, non da GestABLE. */
   lineaCellulare: boolean
-  /** L'utente puo' chiamare verso l'esterno con GestABLE (la sua linea e' VoipTel). */
+  /** L'utente puo' chiamare verso l'esterno con GestABLE. */
   uscita: boolean
+  /** Chi fornisce la linea dell'utente: decide il marchio «Powered by». */
+  operatore: api.Operatore
   /** Android 14+: la chiamata in arrivo puo' accendere lo schermo (permesso «schermo intero»). */
   schermoIntero: boolean
 }
@@ -102,6 +104,7 @@ const STATO_INIZIALE: StatoTelefono = {
   lineaCellulare: false,
   uscita: true,
   schermoIntero: true,
+  operatore: 'voiptel',
 }
 
 /** Notifica di chiamata (PushKit o Expo), come la manda Odoo. */
@@ -129,6 +132,8 @@ type Corrente = {
 }
 
 const CHIAVE_LINEA = 'gestavoip.lineaCellulare'
+// L'ultimo operatore letto: il marchio giusto anche prima che Odoo risponda.
+const CHIAVE_OPERATORE = 'gestavoip.operatore'
 const CHIAVE_DISPONIBILE = 'gestavoip.disponibile'
 // Copia dell'account SIP: la password resta solo nel portachiavi del telefono.
 // Serve quando una notifica sveglia il telefono e Odoo non risponde subito.
@@ -177,8 +182,18 @@ export class Telefono {
 
   constructor() {
     this.nuovaAttesaConto()
-    Promise.all([SecureStore.getItemAsync(CHIAVE_LINEA), SecureStore.getItemAsync(CHIAVE_DISPONIBILE)])
-      .then(([linea, disponibile]) => this.aggiorna({ lineaCellulare: linea === '1', disponibile: disponibile !== '0' }))
+    Promise.all([
+      SecureStore.getItemAsync(CHIAVE_LINEA),
+      SecureStore.getItemAsync(CHIAVE_DISPONIBILE),
+      SecureStore.getItemAsync(CHIAVE_OPERATORE),
+    ])
+      .then(([linea, disponibile, operatore]) =>
+        this.aggiorna({
+          lineaCellulare: linea === '1',
+          disponibile: disponibile !== '0',
+          operatore: operatore === 'twilio' ? 'twilio' : 'voiptel',
+        }),
+      )
       .catch(() => undefined)
   }
 
@@ -365,9 +380,13 @@ export class Telefono {
     }
     for (let tentativo = 0; mia === this.generazione; tentativo += 1) {
       try {
-        const conto = await api.contoSip(this.sessione.server)
+        const { conto, operatore } = await api.contoSip(this.sessione.server)
         if (mia !== this.generazione) {
           return
+        }
+        if (operatore !== this.stato.operatore) {
+          this.aggiorna({ operatore })
+          SecureStore.setItemAsync(CHIAVE_OPERATORE, operatore).catch(() => undefined)
         }
         await this.usaConto(conto)
         break

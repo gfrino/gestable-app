@@ -37,9 +37,9 @@ export const it = {
   // Chiamare da qualsiasi schermata
   'telefono.nonPartita': 'Chiamata non partita',
   'telefono.senzaSip':
-    'Il telefono di GestABLE non e’ attivo per il tuo utente: chiedi all’amministratore di Odoo di darti una linea VoipTel nel centralino.',
+    'Il telefono di GestABLE non e’ attivo per il tuo utente: chiedi all’amministratore di Odoo di darti una linea nel centralino.',
   'telefono.senzaUscita':
-    'La tua linea non e’ VoipTel: da GestABLE puoi ricevere ma non chiamare verso l’esterno. Chiama dal Mac o con il cellulare.',
+    'Con la tua linea GestABLE riceve, ma non chiama ancora verso l’esterno. Chiama dal Mac o con il cellulare.',
   'telefono.interniNo': 'Gli interni dei colleghi non si chiamano ancora dal telefono: chiamali sul loro numero.',
 
   // Android: permesso e notifica della chiamata in corso
@@ -113,9 +113,9 @@ export const en: Record<keyof typeof it, string> = {
 
   'telefono.nonPartita': "Couldn't place the call",
   'telefono.senzaSip':
-    "GestABLE calling isn't enabled for your user: ask your Odoo administrator for a VoipTel line in the phone system.",
+    "GestABLE calling isn't enabled for your user: ask your Odoo administrator for a line in the phone system.",
   'telefono.senzaUscita':
-    "Your line isn't VoipTel: GestABLE can receive calls but not call out. Call from your Mac or your mobile line.",
+    "With your line GestABLE receives calls but can't call out yet. Call from your Mac or your mobile line.",
   'telefono.interniNo': "Colleagues' extensions can't be called from the phone yet: call their number instead.",
 
   'telefono.permessoTitolo': 'GestABLE calls',

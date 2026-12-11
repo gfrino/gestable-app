@@ -26,10 +26,22 @@ function controlla<T extends Esito>(r: T): T {
   return r
 }
 
-/** L'account SIP dell'utente; null se il server non ha Asterisk o l'utente non ha il softphone. */
-export async function contoSip(server: string): Promise<ContoSip | null> {
-  const r = controlla(await rpc<Esito & { sip: ContoSip | false }>(server, '/ai_telemarketing/mobile/sip'))
-  return r.sip || null
+/**
+ * Chi fornisce la linea dell'utente: l'operatore del suo numero diretto o, senza numero
+ * diretto, quello del numero principale dell'azienda. Le chiamate passano sempre da Asterisk
+ * (i numeri Twilio ci arrivano da un trunk SIP): cambia solo il marchio «Powered by».
+ */
+export type Operatore = 'voiptel' | 'twilio'
+
+/**
+ * L'account SIP dell'utente (null se il server non ha Asterisk o l'utente non ha il
+ * softphone) e l'operatore della sua linea (`carrier`; i server che non lo dicono: VoipTel).
+ */
+export async function contoSip(server: string): Promise<{ conto: ContoSip | null; operatore: Operatore }> {
+  const r = controlla(
+    await rpc<Esito & { sip: ContoSip | false; carrier?: string }>(server, '/ai_telemarketing/mobile/sip'),
+  )
+  return { conto: r.sip || null, operatore: r.carrier === 'twilio' ? 'twilio' : 'voiptel' }
 }
 
 export function etichettaTelefono(): string {

@@ -17,7 +17,7 @@ import { useApp, useTelefono } from '../../voip/Contesto'
 import { telefono } from '../../voip/telefono'
 import { ROTTA, schedaAvvio, useAspetto, type Scheda } from '../../ui/Aspetto'
 import { useDisponibili } from '../../ui/disponibili'
-import { MarchioVoipTel } from '../../ui/MarchioVoipTel'
+import { MarchioOperatore } from '../../ui/MarchioOperatore'
 import { PulsanteMenu } from '../../ui/MenuLaterale'
 import { StatoLinea } from '../../ui/StatoLinea'
 import { raggio, spazio, useColori } from '../../ui/tema'
@@ -68,7 +68,7 @@ function Tastierino() {
   const c = useColori()
   const { sessione } = useApp()
   const { registrazione, uscita, lineaCellulare } = useTelefono()
-  // Senza linea VoipTel GestABLE non chiama: lo si dice qui, dove si chiama.
+  // Senza linea nel centralino GestABLE non chiama: lo si dice qui, dove si chiama.
   const spiegazione = lineaCellulare ? '' : registrazione === 'senza-sip' ? t('telefono.senzaSip') : !uscita ? t('telefono.senzaUscita') : ''
   const [modo, setModo] = useState<'numero' | 'nome'>('numero')
   const [testo, setTesto] = useState('')
@@ -345,7 +345,7 @@ function Tastierino() {
         </View>
       </View>
       <View style={s.marchio}>
-        <MarchioVoipTel colore={c.testo3} altezza={26} />
+        <MarchioOperatore colore={c.testo3} altezza={26} />
       </View>
     </SafeAreaView>
   )
@@ -376,7 +376,7 @@ const s = StyleSheet.create({
   tasto: { width: '30%', aspectRatio: 1.45, borderRadius: raggio.l, alignItems: 'center', justifyContent: 'center' },
   cifra: { fontSize: 30, fontWeight: '500' },
   lettere: { fontSize: 11, letterSpacing: 1.5, marginTop: -2 },
-  // «Powered by VoipTel» a meta' tra il pulsante verde e la barra dei tab: stesso spazio sopra e sotto.
+  // «Powered by» (VoipTel o Twilio) a meta' tra il pulsante verde e la barra dei tab: stesso spazio sopra e sotto.
   marchio: { alignItems: 'center', paddingBottom: 13 },
   azioni: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: spazio.l, paddingBottom: 13 },
   lato: { width: 64, alignItems: 'center' },
