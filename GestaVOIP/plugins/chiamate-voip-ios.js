@@ -61,6 +61,10 @@ final class ChiamateVoip: NSObject, PKPushRegistryDelegate {
       "maximumCallsPerCallGroup": "1",
       "includesCallsInRecents": true,
       "handleType": "number",
+      // Modalita' VoIP per la sessione audio che CallKeep imposta quando si risponde o si chiama
+      // (senza, Default: chi ascolta sentiva la voce «strozzata»). Stesse impostazioni di
+      // src/voip/sistema.ts (IOS), anche quando si risponde prima che parta il JavaScript.
+      "audioSession": ["mode": "AVAudioSessionModeVoiceChat"],
     ])
     let r = PKPushRegistry(queue: .main)
     r.delegate = self
@@ -118,22 +122,23 @@ final class ChiamateVoip: NSObject, PKPushRegistryDelegate {
     // Annullamento (risposto altrove, chi chiama ha riagganciato) o chiamata scaduta.
     // iOS vuole comunque una chiamata: con la stessa UUID di una chiamata che c'e' gia'
     // CallKit non mostra nulla; altrimenti la si mostra e la si chiude subito.
+    // Risposta su questo telefono: l'annullamento arriva a tutti, qui si ignora.
+    let daChiudere = !(esiste && RNCallKeep.isCallActive(uuid))
+    // 4 = risposto altrove (CXCallEndedReason.answeredElsewhere), 2 = chi chiama ha chiuso.
+    let motivo: Int32 = tipo == "voipai_cancel" ? 4 : 2
     RNCallKeep.reportNewIncomingCall(
       uuid, handle: numero.isEmpty ? "?" : numero, handleType: "number", hasVideo: false,
       localizedCallerName: nome.isEmpty ? numero : nome, supportsHolding: false, supportsDTMF: false,
       supportsGrouping: false, supportsUngrouping: false, fromPushKit: true, payload: dati,
-      withCompletionHandler: completion)
-    // Risposta su questo telefono: l'annullamento arriva a tutti, qui si ignora.
-    if esiste && RNCallKeep.isCallActive(uuid) {
-      return
-    }
-    // 4 = risposto altrove (CXCallEndedReason.answeredElsewhere), 2 = chi chiama ha chiuso.
-    let motivo: Int32 = tipo == "voipai_cancel" ? 4 : 2
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-      RNCallKeep.endCall(withUUID: uuid, reason: motivo)
-      // CallKeep non lo dice al JavaScript (nessuna azione dell'utente): lo inoltra gestable-nativo.
-      NotificationCenter.default.post(name: Self.avvisoChiusa, object: nil, userInfo: ["uuid": uuid])
-    }
+      withCompletionHandler: {
+        // Chiusa appena CallKit l'ha registrata, senza ritardo: prima squillava per un attimo.
+        if daChiudere {
+          RNCallKeep.endCall(withUUID: uuid, reason: motivo)
+          // CallKeep non lo dice al JavaScript (nessuna azione dell'utente): lo inoltra gestable-nativo.
+          NotificationCenter.default.post(name: Self.avvisoChiusa, object: nil, userInfo: ["uuid": uuid])
+        }
+        completion()
+      })
   }
 
   // MARK: - Utilita'
