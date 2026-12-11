@@ -189,6 +189,8 @@ final class ChiamateVoip: NSObject, PKPushRegistryDelegate {
 }
 `
 
+const IMPORT_BRIDGE = '#import <React/RCTBridge.h>'
+
 const AVVIO = '    ChiamateVoip.shared.avvia()\n'
 
 function conAppDelegate(config) {
@@ -216,6 +218,16 @@ function conFile(config) {
     async (cfg) => {
       const nome = IOSConfig.XcodeUtils.getProjectName(cfg.modRequest.projectRoot)
       await fs.promises.writeFile(path.join(cfg.modRequest.platformProjectRoot, nome, NOME_FILE), CODICE)
+      // Il modello di Expo usa RCTBridge in AppDelegate (sourceURL(for:)). Con React precompilato
+      // «import React» non lo porta: prima lo rendeva visibile la libreria Twilio. Senza, la
+      // build si ferma con «cannot find type 'RCTBridge' in scope».
+      const ponte = path.join(cfg.modRequest.platformProjectRoot, nome, `${nome}-Bridging-Header.h`)
+      if (fs.existsSync(ponte)) {
+        const testo = await fs.promises.readFile(ponte, 'utf8')
+        if (!testo.includes(IMPORT_BRIDGE)) {
+          await fs.promises.writeFile(ponte, `${testo.replace(/\n*$/, '\n')}${IMPORT_BRIDGE}\n`)
+        }
+      }
       return cfg
     },
   ])
