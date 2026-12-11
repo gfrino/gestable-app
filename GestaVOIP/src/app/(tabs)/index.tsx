@@ -345,7 +345,7 @@ function Tastierino() {
         </View>
       </View>
       <View style={s.marchio}>
-        <MarchioVoipTel colore={c.testo3} />
+        <MarchioVoipTel colore={c.testo3} altezza={26} />
       </View>
     </SafeAreaView>
   )
@@ -376,8 +376,9 @@ const s = StyleSheet.create({
   tasto: { width: '30%', aspectRatio: 1.45, borderRadius: raggio.l, alignItems: 'center', justifyContent: 'center' },
   cifra: { fontSize: 30, fontWeight: '500' },
   lettere: { fontSize: 11, letterSpacing: 1.5, marginTop: -2 },
-  marchio: { alignItems: 'center', paddingBottom: spazio.s },
-  azioni: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: spazio.l },
+  // «Powered by VoipTel» a meta' tra il pulsante verde e la barra dei tab: stesso spazio sopra e sotto.
+  marchio: { alignItems: 'center', paddingBottom: 13 },
+  azioni: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: spazio.l, paddingBottom: 13 },
   lato: { width: 64, alignItems: 'center' },
   latoTasto: { alignItems: 'center', gap: 2 },
   latoTesto: { fontSize: 12, fontWeight: '600' },
