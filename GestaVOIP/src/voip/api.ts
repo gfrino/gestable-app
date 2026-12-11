@@ -126,11 +126,13 @@ export type Preferenze = {
   inbound_ring: boolean
   extension: string
   direct_number: string
+  /** La linea diretta squilla anche fuori dagli orari d'ufficio (VOIP AI 17.0.2.55). Assente sui server vecchi. */
+  direct_always?: boolean
 }
 
 export async function preferenze(
   server: string,
-  modifiche: Partial<Pick<Preferenze, 'inbound_ring' | 'record_calls'>> = {},
+  modifiche: Partial<Pick<Preferenze, 'inbound_ring' | 'record_calls' | 'direct_always'>> = {},
 ): Promise<Preferenze> {
   return controlla(await rpc<Esito & Preferenze>(server, '/ai_telemarketing/voice/preferences', modifiche))
 }

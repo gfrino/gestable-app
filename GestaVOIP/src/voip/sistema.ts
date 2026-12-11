@@ -41,9 +41,17 @@ let pronto: Promise<void> | null = null
 export function preparaSistema(): Promise<void> {
   if (!pronto) {
     pronto = RNCallKeep.setup({
-      // Su iPhone CallKit e' gia' configurato dal codice nativo (ChiamateVoip.swift):
-      // questa parte la ignora.
-      ios: { appName: 'GestABLE', supportsVideo: false, includesCallsInRecents: true },
+      // Su iPhone CallKit lo configura gia' il codice nativo (ChiamateVoip.swift); questa parte
+      // sostituisce le impostazioni salvate. audioSession: CallKeep, quando una chiamata parte o
+      // si risponde, imposta la sessione audio di iOS; senza «mode» usa Default, che non e' fatta
+      // per la voce in chiamata (chi ascolta sentiva la voce «strozzata»). VoiceChat e' la modalita'
+      // per il VoIP: elaborazione della voce di Apple, microfono giusto e scelta «Modalita' microfono».
+      ios: {
+        appName: 'GestABLE',
+        supportsVideo: false,
+        includesCallsInRecents: true,
+        audioSession: { mode: 'AVAudioSessionModeVoiceChat' },
+      },
       android: {
         alertTitle: t('telefono.permessoTitolo'),
         alertDescription: t('telefono.permessoTesto'),

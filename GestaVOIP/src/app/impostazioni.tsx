@@ -120,6 +120,17 @@ export default function Impostazioni() {
     }
   }
 
+  async function sempreDisponibile(valore: boolean) {
+    if (!sessione) {
+      return
+    }
+    try {
+      setPref(await preferenze(sessione.server, { direct_always: valore }))
+    } catch (e) {
+      Alert.alert(t('impostazioni.sempreDisponibileErrore'), e instanceof Error ? e.message : String(e))
+    }
+  }
+
   async function disponibilita(valore: boolean) {
     try {
       await telefono.impostaDisponibile(valore)
@@ -243,6 +254,23 @@ export default function Impostazioni() {
                   trackColor={{ true: c.primario }}
                 />
               </Riga>
+              {/* Solo con una linea diretta, e solo se il server conosce l'impostazione. */}
+              {pref?.direct_number && pref.direct_always !== undefined ? (
+                <>
+                  <View style={[s.sep, { backgroundColor: c.bordo }]} />
+                  <Riga
+                    c={c}
+                    titolo={t('impostazioni.sempreDisponibile')}
+                    testo={t('impostazioni.sempreDisponibileTesto', { numero: pref.direct_number })}
+                  >
+                    <Switch
+                      value={pref.direct_always}
+                      onValueChange={sempreDisponibile}
+                      trackColor={{ true: c.primario }}
+                    />
+                  </Riga>
+                </>
+              ) : null}
             </View>
 
             <View style={scheda}>
