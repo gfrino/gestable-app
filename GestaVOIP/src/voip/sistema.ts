@@ -37,21 +37,34 @@ export function uuidNuova(): string {
 
 let pronto: Promise<void> | null = null
 
+/**
+ * Impostazioni di CallKit su iPhone: le stesse di ChiamateVoip.swift, piu' audioSession.
+ * CallKeep, quando una chiamata parte o si risponde, imposta la sessione audio di iOS con
+ * queste impostazioni; senza «mode» usa Default, che non e' fatta per la voce in chiamata
+ * (chi ascoltava sentiva la voce «strozzata»). VoiceChat e' la modalita' per il VoIP:
+ * elaborazione della voce di Apple, microfono giusto e scelta «Modalita' microfono».
+ */
+const IOS = {
+  appName: 'GestABLE',
+  supportsVideo: false,
+  maximumCallGroups: '1',
+  maximumCallsPerCallGroup: '1',
+  includesCallsInRecents: true,
+  handleType: 'number',
+  audioSession: { mode: 'AVAudioSessionModeVoiceChat' },
+}
+
 /** Una volta per avvio, prima di mostrare o avviare chiamate (anche dal task in background). */
 export function preparaSistema(): Promise<void> {
   if (!pronto) {
+    // Su iPhone il setup l'ha gia' fatto il codice nativo (ChiamateVoip.swift) e CallKeep ignora
+    // questo; setSettings invece riscrive le impostazioni salvate, che CallKeep rilegge a ogni
+    // chiamata (sessione audio).
+    if (Platform.OS === 'ios') {
+      RNCallKeep.setSettings({ ios: IOS } as never)
+    }
     pronto = RNCallKeep.setup({
-      // Su iPhone CallKit lo configura gia' il codice nativo (ChiamateVoip.swift); questa parte
-      // sostituisce le impostazioni salvate. audioSession: CallKeep, quando una chiamata parte o
-      // si risponde, imposta la sessione audio di iOS; senza «mode» usa Default, che non e' fatta
-      // per la voce in chiamata (chi ascolta sentiva la voce «strozzata»). VoiceChat e' la modalita'
-      // per il VoIP: elaborazione della voce di Apple, microfono giusto e scelta «Modalita' microfono».
-      ios: {
-        appName: 'GestABLE',
-        supportsVideo: false,
-        includesCallsInRecents: true,
-        audioSession: { mode: 'AVAudioSessionModeVoiceChat' },
-      },
+      ios: IOS,
       android: {
         alertTitle: t('telefono.permessoTitolo'),
         alertDescription: t('telefono.permessoTesto'),
@@ -176,19 +189,30 @@ export function ascoltaSistema(gestori: Gestori): () => void {
     sub.push(RNCallKeep.addEventListener('didActivateAudioSession', () => RTCAudioSession.audioSessionDidActivate()))
     sub.push(RNCallKeep.addEventListener('didDeactivateAudioSession', () => RTCAudioSession.audioSessionDidDeactivate()))
   }
+  // Gli eventi in attesa arrivano due volte (getInitialEvents e didLoadWithEvents): uno solo conta.
+  const consegnati = new Set<string>()
+  const consegna = (eventi: { name: string; data: unknown }[] | undefined) => {
+    for (const e of eventi || []) {
+      const chiave = `${e.name}:${JSON.stringify(e.data ?? null)}`
+      if (consegnati.has(chiave)) {
+        continue
+      }
+      consegnati.add(chiave)
+      const nome = (Object.keys(NOMI) as Events[]).find((k) => NOMI[k] === e.name)
+      if (!nome) {
+        continue
+      }
+      if (Platform.OS === 'ios' && nome === 'didActivateAudioSession') {
+        RTCAudioSession.audioSessionDidActivate()
+      }
+      ;(gestori[nome] as ((d: unknown) => void) | undefined)?.(e.data)
+    }
+  }
+  sub.push(RNCallKeep.addEventListener('didLoadWithEvents', ((eventi: unknown) => consegna(eventi as never)) as never))
   RNCallKeep.getInitialEvents()
     .then((eventi) => {
       RNCallKeep.clearInitialEvents()
-      for (const e of eventi || []) {
-        const nome = (Object.keys(NOMI) as Events[]).find((k) => NOMI[k] === e.name)
-        if (!nome) {
-          continue
-        }
-        if (Platform.OS === 'ios' && nome === 'didActivateAudioSession') {
-          RTCAudioSession.audioSessionDidActivate()
-        }
-        ;(gestori[nome] as ((d: unknown) => void) | undefined)?.(e.data)
-      }
+      consegna(eventi as never)
     })
     .catch(() => undefined)
   return () => sub.forEach((s) => s.remove())

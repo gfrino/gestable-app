@@ -154,6 +154,13 @@ export class Telefono {
   private chiuse = new Set<string>()
   /** Chiamate a cui dire «pronto» appena registrati. */
   private daAnnunciare = new Set<string>()
+  /**
+   * Fino a quando la registrazione su Asterisk resta accesa anche in secondo piano e senza
+   * chiamata: dopo una notifica di chiamata (iPhone: anche se l'evento di CallKit col call_id
+   * non arriva al JavaScript), cosi' l'INVITE trova il telefono. Prima si cancellava subito.
+   */
+  private svegliaFino = 0
+  private timerSveglia: ReturnType<typeof setTimeout> | null = null
   /** Risposte arrivate dal sistema prima della chiamata (eventi in coda all'avvio). */
   private risposteInAnticipo = new Set<string>()
   private tokenInviato = ''
@@ -286,7 +293,7 @@ export class Telefono {
           // Su iPhone la chiamata della notifica la mostra il codice nativo
           // (ChiamateVoip.swift), anche ad app chiusa: qui arriva con i dati.
           if (dati?.type === 'voipai_call' && d.callUUID) {
-            this.suNotifica(dati, d.callUUID.toLowerCase())
+            void this.suNotifica(dati, d.callUUID.toLowerCase())
           }
         },
         answerCall: ({ callUUID }) => this.suRisposta(callUUID.toLowerCase()),
@@ -419,7 +426,7 @@ export class Telefono {
     if (cambiato && !this.corrente) {
       this.staccaSip()
     }
-    if (this.inPrimoPiano() || this.corrente || this.daAnnunciare.size) {
+    if (this.inPrimoPiano() || this.corrente || this.daAnnunciare.size || this.sveglio()) {
       this.accendiSip()
     } else if (!this.motore) {
       this.aggiorna({ registrazione: 'pronto', motivo: '', tentativo: 0, occupato: false })
@@ -468,8 +475,32 @@ export class Telefono {
 
   /** In secondo piano senza chiamate ci si stacca: le chiamate svegliano il telefono con la notifica. */
   private staccaSeLibero() {
-    if (!this.corrente && !this.daAnnunciare.size && this.motore) {
+    if (!this.corrente && !this.daAnnunciare.size && this.motore && !this.sveglio()) {
       this.staccaSip()
+    }
+  }
+
+  private sveglio(): boolean {
+    return Date.now() < this.svegliaFino
+  }
+
+  /**
+   * Una notifica di chiamata ha svegliato il telefono: registrazione accesa per il tempo
+   * dell'INVITE, poi (in secondo piano e senza chiamata) ci si stacca di nuovo.
+   */
+  svegliatoDaNotifica() {
+    this.svegliaFino = Date.now() + ATTESA_INVITO_MS
+    if (this.timerSveglia) {
+      clearTimeout(this.timerSveglia)
+    }
+    this.timerSveglia = setTimeout(() => {
+      this.timerSveglia = null
+      if (!this.inPrimoPiano()) {
+        this.staccaSeLibero()
+      }
+    }, ATTESA_INVITO_MS + 1_000)
+    if (this.conto) {
+      this.accendiSip()
     }
   }
 
@@ -578,6 +609,7 @@ export class Telefono {
       sistema.mostraInArrivo(uuid, String(d.caller || ''), String(d.caller_name || ''))
     }
     // Registrarsi e dire «pronto»: Asterisk aspetta il telefono per mandare l'INVITE.
+    this.svegliatoDaNotifica()
     this.daAnnunciare.add(callId)
     const motore = this.accendiSip()
     if (!motore && this.sessione) {
@@ -601,8 +633,29 @@ export class Telefono {
     }
     for (const callId of this.daAnnunciare) {
       this.daAnnunciare.delete(callId)
-      if (this.corrente?.callId === callId && !this.corrente.sessione) {
-        api.prontoPerChiamata(server, callId).catch((e) => segnalaErrore(e, 'call_ready'))
+      void this.annunciaPronto(server, callId)
+    }
+  }
+
+  /**
+   * call_ready, riprovato: appena svegliato il telefono la rete puo' non essere ancora pronta,
+   * e senza «pronto» Asterisk non manda l'INVITE a questo telefono.
+   */
+  private async annunciaPronto(server: string, callId: string) {
+    for (let tentativo = 0; tentativo < 6; tentativo += 1) {
+      const c = this.corrente
+      if (!c || c.callId !== callId || c.sessione || c.chiusa) {
+        return
+      }
+      try {
+        await api.prontoPerChiamata(server, callId)
+        return
+      } catch (e) {
+        if (tentativo === 5) {
+          segnalaErrore(e, 'call_ready')
+          return
+        }
+        await new Promise((r) => setTimeout(r, 1_000))
       }
     }
   }

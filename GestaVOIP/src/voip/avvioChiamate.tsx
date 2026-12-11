@@ -25,6 +25,9 @@ export async function avviaDaSalvato(): Promise<boolean> {
 /** iPhone: radice JavaScript senza schermata, avviata da ChiamateVoip.swift. */
 export function RadiceChiamate() {
   useEffect(() => {
+    // Si parte solo per una notifica di chiamata: la registrazione resta accesa anche se
+    // l'evento di CallKit con il call_id arriva tardi (o non arriva), finche' c'e' l'INVITE.
+    telefono.svegliatoDaNotifica()
     avviaDaSalvato().catch((e) => segnalaErrore(e, 'avvio dalla notifica di chiamata'))
   }, [])
   return null

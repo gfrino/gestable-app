@@ -10,7 +10,7 @@
  */
 
 import Ionicons from '@expo/vector-icons/Ionicons'
-import { useLocalSearchParams } from 'expo-router'
+import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useEffect, useState } from 'react'
 import { Animated, Easing, Image, Modal, Pressable, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -216,11 +216,29 @@ export default function SchermataChiamata() {
   const [tastierino, setTastierino] = useState(false)
   const [toni, setToni] = useState('')
   const [sceltaAudio, setSceltaAudio] = useState(false)
+  const router = useRouter()
 
   useEffect(() => {
     const timer = setInterval(() => setBattito((n) => n + 1), 1000)
     return () => clearInterval(timer)
   }, [])
+
+  // Nessuna chiamata (finita mentre l'app era dietro, o schermata aperta da un link vecchio):
+  // non si resta su una pagina vuota. Un attimo di attesa: dalla notifica Android la
+  // chiamata arriva poco dopo l'apertura.
+  useEffect(() => {
+    if (chiamata) {
+      return
+    }
+    const timer = setTimeout(() => {
+      if (router.canGoBack()) {
+        router.back()
+      } else {
+        router.replace('/')
+      }
+    }, 1500)
+    return () => clearTimeout(timer)
+  }, [chiamata, router])
 
   if (!chiamata) {
     return <View style={{ flex: 1, backgroundColor: c.sfondo }} />

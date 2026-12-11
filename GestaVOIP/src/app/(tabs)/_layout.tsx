@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { Tabs, usePathname, useRouter } from 'expo-router'
-import { useEffect, useRef } from 'react'
-import { Image, Platform } from 'react-native'
+import { useEffect, useRef, useState } from 'react'
+import { AppState, Image, Platform } from 'react-native'
 import { ICONE_SCHEDE, MENU, ROTTA, SCHEDE, schedaAvvio, schedeVisibili, titoloScheda, useAspetto, type Scheda } from '../../ui/Aspetto'
 import { useDisponibili } from '../../ui/disponibili'
 import { useMenu } from '../../ui/MenuLaterale'
@@ -22,6 +22,13 @@ export default function LayoutSchede() {
   const router = useRouter()
   const percorso = usePathname()
   const aperta = useRef(false)
+  // La schermata si apre solo con l'app davanti: aperta in secondo piano (risposta da CallKit
+  // col telefono bloccato) iOS la mostrava nera al ritorno nell'app.
+  const [davanti, setDavanti] = useState(AppState.currentState === 'active')
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => setDavanti(s === 'active'))
+    return () => sub.remove()
+  }, [])
 
   // La schermata della chiamata si apre da sola quando una chiamata parte o
   // viene accettata (anche da CallKit, con l'app ripresa dallo schermo
@@ -32,7 +39,7 @@ export default function LayoutSchede() {
     const viva = !!chiamata && (chiamata.fase !== 'in-arrivo' || Platform.OS === 'android')
     if (viva && !aperta.current && percorso === '/chiamata') {
       aperta.current = true
-    } else if (viva && !aperta.current) {
+    } else if (viva && !aperta.current && davanti) {
       aperta.current = true
       router.push('/chiamata')
     } else if (!chiamata && aperta.current) {
@@ -41,7 +48,7 @@ export default function LayoutSchede() {
         router.back()
       }
     }
-  }, [chiamata, router, percorso])
+  }, [chiamata, router, percorso, davanti])
 
   // Ordine scelto in Impostazioni; la prima scheda visibile si apre all'avvio.
   // Ogni schermata di app/(tabs) va dichiarata: quelle non in basso con href null
