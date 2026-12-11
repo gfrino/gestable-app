@@ -18,6 +18,7 @@ import { t } from '../i18n'
 import { schedaContatto, type SchedaContatto } from '../voip/api'
 import { useApp, useTelefono } from '../voip/Contesto'
 import { telefono, type Fase, type UscitaAudio } from '../voip/telefono'
+import { useDavanti } from '../ui/davanti'
 import { MarchioVoipTel } from '../ui/MarchioVoipTel'
 import { coloriChiamata, raggio, spazio, type Colori } from '../ui/tema'
 
@@ -217,6 +218,7 @@ export default function SchermataChiamata() {
   const [toni, setToni] = useState('')
   const [sceltaAudio, setSceltaAudio] = useState(false)
   const router = useRouter()
+  const davanti = useDavanti()
 
   useEffect(() => {
     const timer = setInterval(() => setBattito((n) => n + 1), 1000)
@@ -227,7 +229,7 @@ export default function SchermataChiamata() {
   // non si resta su una pagina vuota. Un attimo di attesa: dalla notifica Android la
   // chiamata arriva poco dopo l'apertura.
   useEffect(() => {
-    if (chiamata) {
+    if (chiamata || !davanti) {
       return
     }
     const timer = setTimeout(() => {
@@ -238,7 +240,7 @@ export default function SchermataChiamata() {
       }
     }, 1500)
     return () => clearTimeout(timer)
-  }, [chiamata, router])
+  }, [chiamata, router, davanti])
 
   if (!chiamata) {
     return <View style={{ flex: 1, backgroundColor: c.sfondo }} />

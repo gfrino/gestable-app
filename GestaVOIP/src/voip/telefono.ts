@@ -587,7 +587,15 @@ export class Telefono {
       this.suAnnullata(uuid, callId)
       return
     }
-    if (d.type !== 'voipai_call' || scaduta(d) || this.chiuse.has(callId)) {
+    if (d.type !== 'voipai_call') {
+      return
+    }
+    if (scaduta(d) || this.chiuse.has(callId)) {
+      // Scaduta o gia' finita: su iPhone CallKit l'ha mostrata comunque (obbligo di PushKit),
+      // si chiude subito invece di lasciarla squillare.
+      if (Platform.OS === 'ios' && uuidMostrata && this.corrente?.uuid !== uuidMostrata) {
+        sistema.chiusa(uuidMostrata, sistema.FINE.rispostoAltrove)
+      }
       return
     }
     const uuid = uuidMostrata || (await sistema.uuidChiamata(callId))
@@ -1019,6 +1027,10 @@ export class Telefono {
       return
     }
     c.chiusa = true
+    // Una notifica che arriva dopo (doppia, in ritardo) non riapre una chiamata gia' finita.
+    if (c.callId) {
+      this.chiuse.add(c.callId)
+    }
     this.fermaTimer(c)
     if (this.corrente === c) {
       this.corrente = null
