@@ -177,11 +177,11 @@ final class ChiamateVoip: NSObject, PKPushRegistryDelegate {
     AppController.initializeWithoutStarting()
     let aggiornamenti = AppController.sharedInstance
     if aggiornamenti.isActiveController {
-      if !aggiornamenti.isStarted {
+      if !aggiornamenti.isStarted && !finestraCollegata() {
         aggiornamenti.start()
       }
       if aggiornamenti.launchAssetUrl() == nil {
-        if tentativo < 60 {
+        if tentativo < 120 {
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
             avviaJavaScript(tentativo: tentativo + 1)
           }
@@ -189,7 +189,24 @@ final class ChiamateVoip: NSObject, PKPushRegistryDelegate {
         return
       }
     }
-    radice = factory.rootViewFactory.view(withModuleName: "GestableChiamate")
+    radice = vistaSenzaFinestra(factory, modulo: "GestableChiamate")
+  }
+
+  /// Vista React senza finestra, senza passare da customizeRootView: li' expo-splash-screen
+  /// si sposta sull'ultima vista creata. Creata dopo la finestra dell'app, la schermata
+  /// d'avvio della finestra non si toglieva piu' (app ferma sulla «G» dopo una chiamata).
+  @MainActor static func vistaSenzaFinestra(_ factory: RCTReactNativeFactory, modulo: String) -> UIView {
+    let configurazione = factory.rootViewFactory.value(forKey: "_configuration") as? RCTRootViewFactoryConfiguration
+    let personalizza = configurazione?.customizeRootView
+    configurazione?.customizeRootView = nil
+    defer { configurazione?.customizeRootView = personalizza }
+    return factory.rootViewFactory.view(withModuleName: modulo)
+  }
+
+  /// Una finestra dell'app e' gia' collegata: gli aggiornamenti li avvia Expo per lei. Avviarli
+  /// da qui le farebbe aspettare per sempre (resterebbe sulla schermata d'avvio).
+  @MainActor static func finestraCollegata() -> Bool {
+    UIApplication.shared.connectedScenes.contains { $0 is UIWindowScene }
   }
 }
 `

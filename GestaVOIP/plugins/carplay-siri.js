@@ -73,7 +73,7 @@ class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
     AppController.initializeWithoutStarting()
     let aggiornamenti = AppController.sharedInstance
     if aggiornamenti.isActiveController {
-      if !aggiornamenti.isStarted {
+      if !aggiornamenti.isStarted && !ChiamateVoip.finestraCollegata() {
         aggiornamenti.start()
       }
       if aggiornamenti.launchAssetUrl() == nil {
@@ -87,7 +87,7 @@ class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
         return
       }
     }
-    radiceAuto = factory.rootViewFactory.view(withModuleName: "GestableAuto")
+    radiceAuto = ChiamateVoip.vistaSenzaFinestra(factory, modulo: "GestableAuto")
   }
 }
 `
