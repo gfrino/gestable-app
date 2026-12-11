@@ -1,10 +1,9 @@
 /**
  * Notifiche push dei messaggi di Odoo (modulo tw_gestable_mobile sul server).
  *
- * Per ora solo iPhone: su Android le chiamate arrivano dal canale Firebase di
- * Twilio, e un secondo ricevitore Firebase (quello di expo-notifications) le
- * ruberebbe. expo-notifications e' escluso dalla build Android (package.json,
- * expo.autolinking) e qui non si carica nemmeno.
+ * Per ora solo iPhone. Su Android expo-notifications c'e' (porta le notifiche
+ * di chiamata, src/voip/compitoChiamata.ts), ma le notifiche dei messaggi non
+ * sono ancora collegate: il server le manda solo agli iPhone.
  *
  * Il server sceglie a chi mandare (gli stessi che Odoo avvisa nel browser);
  * l'app registra il telefono dopo l'accesso, lo toglie all'uscita, apre la chat
@@ -23,9 +22,9 @@ import { segnalaErrore } from '../ui/crash'
 type ModuloNotifiche = typeof import('expo-notifications')
 
 /**
- * Caricato solo se il modulo nativo c'e': su Android e' escluso dalla build, e
- * le app 1.2 e precedenti (che ricevono lo stesso JavaScript per OTA) non lo
- * hanno; un import statico le farebbe chiudere all'avvio. Senza, niente notifiche.
+ * Caricato solo se il modulo nativo c'e' (solo iPhone, vedi sopra): le app
+ * 1.2 e precedenti non lo hanno; un import statico le farebbe chiudere
+ * all'avvio. Senza, niente notifiche.
  */
 function caricaNotifiche(): ModuloNotifiche | null {
   if (Platform.OS !== 'ios' || !requireOptionalNativeModule('ExpoPushTokenManager') || !requireOptionalNativeModule('ExpoNotificationsEmitter')) {

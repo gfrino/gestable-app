@@ -1,21 +1,24 @@
 /**
- * La chiamata in corso: muto, tastierino, audio, attesa, trasferimento.
+ * La chiamata in corso: muto, tastierino, audio, attesa. In arrivo (Android,
+ * o aperta dall'utente) anche Rispondi e Rifiuta.
  *
  * Si apre da sola quando una chiamata parte o viene accettata e si chiude
- * quando finisce (vedi (tabs)/_layout.tsx). In alto chi c'e' dall'altra parte,
+ * quando finisce (vedi (tabs)/_layout.tsx). Su Android la apre anche la
+ * notifica della chiamata in arrivo: gestavoip://chiamata?uuid=…&azione=rispondi. In alto chi c'e' dall'altra parte,
  * con la foto del contatto in Odoo (o della sua azienda) se ce l'ha, altrimenti
  * le iniziali. Sempre scura, come la schermata di chiamata del telefono.
  */
 
 import Ionicons from '@expo/vector-icons/Ionicons'
-import { AudioDevice } from '@twilio/voice-react-native-sdk'
+import { useLocalSearchParams } from 'expo-router'
 import { useEffect, useState } from 'react'
-import { ActivityIndicator, Alert, Animated, Easing, FlatList, Image, Modal, Pressable, StyleSheet, Text, View } from 'react-native'
+import { Animated, Easing, Image, Modal, Pressable, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { t } from '../i18n'
-import { colleghi, schedaContatto, type Collega, type SchedaContatto } from '../voip/api'
+import { schedaContatto, type SchedaContatto } from '../voip/api'
 import { useApp, useTelefono } from '../voip/Contesto'
-import { telefono, type Fase } from '../voip/telefono'
+import { telefono, type Fase, type UscitaAudio } from '../voip/telefono'
+import { MarchioVoipTel } from '../ui/MarchioVoipTel'
 import { coloriChiamata, raggio, spazio, type Colori } from '../ui/tema'
 
 // Chiavi dei testi, tradotti al momento di mostrarli (la lingua puo' cambiare).
@@ -23,6 +26,7 @@ const FASI: Record<Fase, string> = {
   composizione: 'telefono.fase.composizione',
   squillo: 'telefono.fase.squillo',
   'in-arrivo': 'telefono.fase.inArrivo',
+  collegamento: 'telefono.fase.collegamento',
   connessa: '',
   riconnessione: 'telefono.fase.riconnessione',
   finita: 'telefono.fase.finita',
@@ -38,17 +42,17 @@ function cronometro(inizio: number | null): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
-function nomeAudio(d: AudioDevice | null): string {
+function nomeAudio(d: UscitaAudio | undefined): string {
   if (!d) {
     return t('telefono.audio')
   }
-  if (d.type === AudioDevice.Type.Speaker) {
+  if (d.tipo === 'vivavoce') {
     return t('telefono.vivavoce')
   }
-  if (d.type === AudioDevice.Type.Earpiece) {
+  if (d.tipo === 'telefono') {
     return t('telefono.auricolare')
   }
-  return d.name || t('telefono.bluetooth')
+  return d.nome || (d.tipo === 'cuffie' ? t('telefono.cuffie') : t('telefono.bluetooth'))
 }
 
 type PropsTasto = {
@@ -81,6 +85,24 @@ function Tasto({ icona, testo, attivo, onPress, disabilitato, c }: PropsTasto) {
       <Text style={[s.azioneTesto, { color: c.testo2 }]} numberOfLines={1}>
         {testo}
       </Text>
+    </Pressable>
+  )
+}
+
+/** Rispondi / Rifiuta: grandi, come sul telefono. */
+function TastoGrande({ c, colore, icona, ruota, testo, onPress }: { c: Colori; colore: string; icona: 'call'; ruota?: boolean; testo: string; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} style={s.grande} accessibilityRole="button" accessibilityLabel={testo}>
+      {({ pressed }) => (
+        <>
+          <View style={[s.riaggancia, { backgroundColor: colore, shadowColor: colore, opacity: pressed ? 0.85 : 1 }]}>
+            <Ionicons name={icona} size={34} color="#FFFFFF" style={ruota ? { transform: [{ rotate: '135deg' }] } : undefined} />
+          </View>
+          <Text style={[s.azioneTesto, { color: c.testo2 }]} numberOfLines={1}>
+            {testo}
+          </Text>
+        </>
+      )}
     </Pressable>
   )
 }
@@ -148,18 +170,12 @@ function Ritratto({ foto, nome, squilla, c }: { foto: string; nome: string; squi
   )
 }
 
-const AVVISI_RETE = ['high-packet-loss', 'high-jitter', 'high-rtt', 'low-mos']
-
-/** Cosa dire a chi parla quando l'SDK segnala un problema (microfono prima della rete). */
-function avvisoQualita(avvisi: string[], muto: boolean, connessa: boolean): { icona: 'mic-off-outline' | 'cellular-outline'; testo: string } | null {
-  if (!connessa || !avvisi.length) {
-    return null
+/** Cosa dire a chi parla quando la linea ha un problema. */
+function avvisoChiamata(avvisi: string[], errore: string | undefined): { icona: 'alert-circle-outline' | 'cellular-outline'; testo: string } | null {
+  if (errore) {
+    return { icona: 'alert-circle-outline', testo: errore }
   }
-  // Con il muto dell'app il microfono e' fermo apposta.
-  if (!muto && avvisi.includes('constant-audio-input-level')) {
-    return { icona: 'mic-off-outline', testo: t('telefono.avvisoMicrofono') }
-  }
-  if (avvisi.some((a) => AVVISI_RETE.includes(a))) {
+  if (avvisi.includes('rete')) {
     return { icona: 'cellular-outline', testo: t('telefono.avvisoRete') }
   }
   return null
@@ -169,7 +185,16 @@ export default function SchermataChiamata() {
   const c = coloriChiamata
   const margini = useSafeAreaInsets()
   const { sessione } = useApp()
-  const { chiamata, audio, audioScelto } = useTelefono()
+  const { chiamata, audio } = useTelefono()
+  const audioScelto = audio.find((d) => d.scelta)
+  const { uuid, azione } = useLocalSearchParams<{ uuid?: string; azione?: string }>()
+
+  // Android: «Rispondi» nella notifica della chiamata in arrivo apre questa schermata.
+  useEffect(() => {
+    if (azione === 'rispondi' && uuid) {
+      telefono.rispondi(String(uuid).toLowerCase())
+    }
+  }, [azione, uuid])
   const [trovata, setTrovata] = useState<{ numero: string; scheda: SchedaContatto | null }>({ numero: '', scheda: null })
   const numeroChiamata = chiamata?.numero || ''
   // Vale solo la scheda del numero di questa chiamata.
@@ -190,7 +215,6 @@ export default function SchermataChiamata() {
   const [, setBattito] = useState(0)
   const [tastierino, setTastierino] = useState(false)
   const [toni, setToni] = useState('')
-  const [lista, setLista] = useState<Collega[] | null>(null)
   const [sceltaAudio, setSceltaAudio] = useState(false)
 
   useEffect(() => {
@@ -204,33 +228,11 @@ export default function SchermataChiamata() {
 
   const connessa = chiamata.fase === 'connessa'
   const squilla = ['composizione', 'squillo', 'in-arrivo'].includes(chiamata.fase)
+  const inArrivo = chiamata.fase === 'in-arrivo'
   const stato = connessa ? cronometro(chiamata.inizio) : FASI[chiamata.fase] ? t(FASI[chiamata.fase]) : ''
   const nome = scheda?.nome || chiamata.nome || ''
-  const avviso = avvisoQualita(chiamata.avvisi, chiamata.muto, connessa)
+  const avviso = avvisoChiamata(chiamata.avvisi, chiamata.errore)
   const colorePunto = chiamata.fase === 'riconnessione' ? c.ambra : connessa ? c.verde : c.testo3
-
-  async function apriTrasferimento() {
-    if (!sessione) {
-      return
-    }
-    setLista([])
-    try {
-      setLista(await colleghi(sessione.server))
-    } catch (e) {
-      setLista(null)
-      Alert.alert(t('telefono.trasferimento'), e instanceof Error ? e.message : String(e))
-    }
-  }
-
-  async function trasferisciA(collega: Collega) {
-    setLista(null)
-    try {
-      const nome = await telefono.trasferisci(collega.id)
-      Alert.alert(t('telefono.passataTitolo'), t('telefono.passataTesto', { nome }))
-    } catch (e) {
-      Alert.alert(t('telefono.trasferimentoErrore'), e instanceof Error ? e.message : String(e))
-    }
-  }
 
   return (
     <View style={[s.pagina, { backgroundColor: c.sfondo }]}>
@@ -292,7 +294,7 @@ export default function SchermataChiamata() {
         </View>
         {avviso ? (
           <View style={[s.avviso, { backgroundColor: 'rgba(245,166,35,0.16)' }]} accessibilityLiveRegion="polite">
-            <Ionicons name={avviso.icona} size={16} color={c.ambra} />
+            <Ionicons name={avviso.icona} size={16} color={chiamata.errore ? c.rosso : c.ambra} />
             <Text style={[s.avvisoTesto, { color: c.testo }]}>{avviso.testo}</Text>
           </View>
         ) : null}
@@ -318,22 +320,30 @@ export default function SchermataChiamata() {
             ))}
           </View>
         </View>
+      ) : inArrivo ? (
+        <View style={s.griglia} />
       ) : (
         <View style={s.griglia}>
           <Tasto c={c} icona="mic-off" testo={t('telefono.muto')} attivo={chiamata.muto} onPress={() => void telefono.muto()} disabilitato={!connessa} />
           <Tasto c={c} icona="keypad" testo={t('telefono.tastierino')} onPress={() => setTastierino(true)} disabilitato={!connessa} />
           <Tasto
             c={c}
-            icona={audioScelto?.type === AudioDevice.Type.Speaker ? 'volume-high' : 'volume-medium'}
+            icona={audioScelto?.tipo === 'vivavoce' ? 'volume-high' : audioScelto?.tipo === 'bluetooth' ? 'bluetooth' : 'volume-medium'}
             testo={nomeAudio(audioScelto)}
-            attivo={audioScelto?.type === AudioDevice.Type.Speaker}
+            attivo={audioScelto?.tipo === 'vivavoce'}
             onPress={() => setSceltaAudio(true)}
+            disabilitato={audio.length < 2}
           />
           <Tasto c={c} icona="pause" testo={t('telefono.attesa')} attivo={chiamata.attesa} onPress={() => void telefono.attesa()} disabilitato={!connessa} />
-          <Tasto c={c} icona="swap-horizontal" testo={t('telefono.trasferisci')} onPress={apriTrasferimento} disabilitato={!connessa || chiamata.direzione !== 'entrata' || !!chiamata.interna} />
         </View>
       )}
 
+      {inArrivo ? (
+        <View style={s.piede}>
+          <TastoGrande c={c} colore={c.rosso} icona="call" ruota testo={t('telefono.rifiuta')} onPress={() => telefono.rifiuta()} />
+          <TastoGrande c={c} colore={c.verde} icona="call" testo={t('telefono.rispondi')} onPress={() => telefono.rispondi()} />
+        </View>
+      ) : (
       <View style={s.piede}>
         {tastierino ? (
           <Pressable onPress={() => setTastierino(false)} style={s.lato} hitSlop={12}>
@@ -354,7 +364,11 @@ export default function SchermataChiamata() {
         </Pressable>
         <View style={s.lato} />
       </View>
+      )}
 
+      <View style={s.marchio}>
+        <MarchioVoipTel colore={c.testo3} altezza={18} />
+      </View>
       </View>
 
       <Modal visible={sceltaAudio} transparent animationType="fade" onRequestClose={() => setSceltaAudio(false)}>
@@ -362,7 +376,7 @@ export default function SchermataChiamata() {
           <View style={[s.foglio, { backgroundColor: c.superficie }]}>
             {audio.map((d) => (
               <Pressable
-                key={d.uuid}
+                key={`${d.tipo}:${d.nome}`}
                 style={s.foglioVoce}
                 onPress={() => {
                   setSceltaAudio(false)
@@ -370,34 +384,13 @@ export default function SchermataChiamata() {
                 }}
               >
                 <Text style={[s.foglioTesto, { color: c.testo }]}>{nomeAudio(d)}</Text>
-                {audioScelto?.uuid === d.uuid ? <Ionicons name="checkmark" size={22} color={c.primario} /> : null}
+                {d.scelta ? <Ionicons name="checkmark" size={22} color={c.primario} /> : null}
               </Pressable>
             ))}
           </View>
         </Pressable>
       </Modal>
 
-      <Modal visible={lista !== null} transparent animationType="slide" onRequestClose={() => setLista(null)}>
-        <Pressable style={s.velo} onPress={() => setLista(null)}>
-          <View style={[s.foglio, { backgroundColor: c.superficie, maxHeight: '70%' }]}>
-            <Text style={[s.foglioTitolo, { color: c.testo }]}>{t('telefono.passaA')}</Text>
-            {lista && lista.length === 0 ? <ActivityIndicator color={c.primario} style={{ margin: spazio.l }} /> : null}
-            <FlatList
-              data={lista || []}
-              keyExtractor={(a) => String(a.id)}
-              renderItem={({ item }) => (
-                <Pressable style={s.foglioVoce} onPress={() => void trasferisciA(item)}>
-                  <View style={[s.punto, { backgroundColor: item.available ? c.verde : c.testo3 }]} />
-                  <Text style={[s.foglioTesto, { color: c.testo, flex: 1 }]} numberOfLines={1}>
-                    {item.name}
-                  </Text>
-                  <Text style={{ color: c.testo3 }}>{item.extension}</Text>
-                </Pressable>
-              )}
-            />
-          </View>
-        </Pressable>
-      </Modal>
     </View>
   )
 }
@@ -430,6 +423,8 @@ const s = StyleSheet.create({
   tono: { width: '30%', aspectRatio: 1.6, borderRadius: raggio.l, alignItems: 'center', justifyContent: 'center' },
   tonoTesto: { fontSize: 28, fontWeight: '500' },
   piede: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: spazio.xl },
+  marchio: { paddingBottom: spazio.m, alignItems: 'center' },
+  grande: { alignItems: 'center', gap: spazio.s, width: 110 },
   lato: { width: 90, alignItems: 'center' },
   riaggancia: {
     width: 80,

@@ -16,7 +16,8 @@ const IDENTIFICATIVO = 'com.ticinoweb.gestavoip'
 
 // I file di Firebase arrivano dal progetto Firebase e non stanno nel repo
 // (che e' pubblico). Senza, l'app si compila lo stesso: le chiamate in uscita
-// funzionano, mancano solo le push Android e i report dei crash.
+// funzionano, mancano solo le notifiche di chiamata su Android (Expo usa FCM)
+// e i report dei crash.
 // google-services.json sta in questa cartella (fuori da git, copia in
 // ~/.config/gestavoip/) e arriva su EAS grazie a ../.easignore (radice del repository): stesso file in
 // locale e nella build, quindi la stessa impronta OTA.
@@ -31,6 +32,7 @@ const firebase = firebaseAndroid || firebaseIos
 // "production" per TestFlight e App Store: con "development" il token VoIP
 // finisce nella sandbox di Apple e le chiamate in arrivo non arrivano, senza
 // nessun errore da nessuna parte. Le build di sviluppo lo sovrascrivono.
+// Odoo lo sa dal telefono (apns_env in /ai_telemarketing/mobile/call_device).
 const APS = process.env.GESTAVOIP_APS_ENV || 'production'
 
 // Progetto EAS @ticinoweb/gestavoip: build, invio agli store e aggiornamenti OTA.
@@ -44,7 +46,7 @@ module.exports = {
     slug: 'gestavoip',
     owner: 'ticinoweb',
     scheme: 'gestavoip',
-    version: '1.5.1',
+    version: '2.0.0',
     orientation: 'portrait',
 
     // Aggiornamenti OTA (EAS Update): il JavaScript nuovo arriva senza una
@@ -64,7 +66,7 @@ module.exports = {
 
     ios: {
       bundleIdentifier: IDENTIFICATIVO,
-      buildNumber: '19',
+      buildNumber: '20',
       // La «G» di GestABLE: chiara, scura (sfondo del sistema) e tinta.
       icon: {
         light: './assets/icona-gestable.png',
@@ -91,7 +93,7 @@ module.exports = {
 
     android: {
       package: IDENTIFICATIVO,
-      versionCode: 6,
+      versionCode: 7,
       ...(firebaseAndroid ? { googleServicesFile: fileAndroid } : {}),
       adaptiveIcon: {
         backgroundColor: '#FFFFFF',
@@ -100,8 +102,13 @@ module.exports = {
         monochromeImage: './assets/android-g-monocromo.png',
       },
       permissions: [
+        // Chiamate SIP (WebRTC verso Asterisk).
+        'android.permission.INTERNET',
+        'android.permission.ACCESS_NETWORK_STATE',
         'android.permission.RECORD_AUDIO',
         'android.permission.MODIFY_AUDIO_SETTINGS',
+        // Le chiamate di GestABLE sono telefonate per Android (ConnectionService «self-managed»).
+        'android.permission.MANAGE_OWN_CALLS',
         // Android 13+: senza, la notifica della chiamata in arrivo non compare.
         'android.permission.POST_NOTIFICATIONS',
         // Android 12+: auricolari e vivavoce Bluetooth durante la chiamata.
@@ -113,16 +120,19 @@ module.exports = {
         // Schermata di chiamata a tutto schermo con il telefono bloccato.
         'android.permission.USE_FULL_SCREEN_INTENT',
       ],
+      // react-native-callkeep li dichiara per il modo «gestito», che qui non si usa:
+      // GestABLE non legge lo stato del telefono e non fa chiamate con la SIM.
+      blockedPermissions: [
+        'android.permission.CALL_PHONE',
+        'android.permission.READ_PHONE_STATE',
+        'android.permission.READ_PHONE_NUMBERS',
+      ],
       predictiveBackGestureEnabled: false,
     },
 
     plugins: [
       'expo-router',
       'expo-secure-store',
-      [
-        '@twilio/voice-react-native-sdk',
-        { microphoneUsageDescription: MICROFONO, apsEnvironment: APS },
-      ],
       [
         'expo-build-properties',
         {
@@ -132,7 +142,7 @@ module.exports = {
           ios: { useFrameworks: 'dynamic' },
         },
       ],
-      // Firebase: su Android per le chiamate in arrivo (FCM) e i crash; su iOS
+      // Firebase: su Android per le notifiche di chiamata (FCM, via Expo) e i crash; su iOS
       // solo se un giorno ci sara' anche GoogleService-Info.plist.
       ...(firebaseIos ? ['@react-native-firebase/app'] : []),
       ...(firebaseAndroid ? ['./plugins/firebase-android'] : []),
@@ -140,11 +150,11 @@ module.exports = {
       './plugins/ciclo-scene-ios',
       // Siri, Recenti di iOS e CarPlay (dopo ciclo-scene-ios, che riscrive il manifest delle scene).
       './plugins/carplay-siri',
-      // Tono mentre l'altro non ha ancora risposto: la libreria Twilio lo cerca nel bundle iOS.
-      './plugins/tono-chiamata-ios',
-      // Notifiche dei messaggi (modulo tw_gestable_mobile): solo iPhone. Su Android
-      // la libreria e' esclusa (package.json, expo.autolinking): il suo ricevitore
-      // Firebase toglierebbe a Twilio le chiamate in arrivo.
+      // Chiamate SIP: PushKit e CallKit su iPhone (anche ad app chiusa), servizio di chiamata su Android.
+      './plugins/chiamate-voip-ios',
+      './plugins/chiamate-android',
+      // iPhone: notifiche dei messaggi (modulo tw_gestable_mobile). Android: notifiche
+      // di chiamata (Expo, solo dati, task src/voip/compitoChiamata.ts).
       ['expo-notifications', { mode: APS }],
       // Avvio: la «G» al centro; in app si ingrandisce fino a scoprire la prima schermata (ui/Apertura.tsx).
       [
@@ -163,6 +173,8 @@ module.exports = {
 
     extra: {
       firebase,
+      // Ambiente APNs del token VoIP, per Odoo: sandbox nelle build di sviluppo.
+      apnsEnv: APS === 'development' ? 'sandbox' : 'production',
       // Progetto EAS @ticinoweb/gestavoip (organizzazione ticinoweb, login @gfrino).
       eas: { projectId: PROGETTO_EAS },
     },

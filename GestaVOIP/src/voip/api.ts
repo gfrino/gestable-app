@@ -1,71 +1,74 @@
 /**
- * Le route del modulo VOIP AI che usa anche il softphone dentro Odoo.
+ * Le route del modulo VOIP AI per il telefono.
  *
- * Sono le stesse: un telefono e' un softphone come il browser, con la sola
- * differenza che dice `platform` e `push`, cosi' il centralino sa che puo'
- * svegliarlo anche con l'app chiusa.
+ * Il telefono chiama solo in SIP su Asterisk (linea VoipTel, docs/MOBILE_SIP.md
+ * di VOIP AI): account SIP, registrazione del telefono per le notifiche di
+ * chiamata e «pronto» dopo una notifica. Contatti, registro, colleghi e
+ * preferenze sono le stesse route del softphone dentro Odoo.
  */
 
+import * as Application from 'expo-application'
+import Constants from 'expo-constants'
+import * as Device from 'expo-device'
 import { Platform } from 'react-native'
 import { t } from '../i18n'
 import { callKw, ErroreOdoo, rpc } from '../odoo/client'
-import type { Qualita } from './telefono'
+import type { ContoSip } from './sip'
 
 export const PIATTAFORMA = Platform.OS === 'ios' ? 'ios' : 'android'
 
-type Esito = { status: 'success' | 'error'; message?: string }
+type Esito = { status: 'success' | 'error' | 'ok' | 'unknown'; message?: string }
 
 function controlla<T extends Esito>(r: T): T {
-  if (r.status !== 'success') {
+  if (r.status !== 'success' && r.status !== 'ok') {
     throw new ErroreOdoo('server', r.message || t('telefono.operazioneNonRiuscita'))
   }
   return r
 }
 
-export type Token = {
-  token: string
-  identity: string
-  ttl: number
-  ring_timeout: number
-  push: boolean
-  mode: string
-  /** VOIP AI 2.38.1+: ogni chiamata porta il parametro DisplayName (nome di chi chiama). */
-  display_name?: boolean
+/** L'account SIP dell'utente; null se il server non ha Asterisk o l'utente non ha il softphone. */
+export async function contoSip(server: string): Promise<ContoSip | null> {
+  const r = controlla(await rpc<Esito & { sip: ContoSip | false }>(server, '/ai_telemarketing/mobile/sip'))
+  return r.sip || null
 }
 
-export async function chiediToken(server: string, dispositivo: string): Promise<Token> {
-  return controlla(
-    await rpc<Esito & Token>(server, '/ai_telemarketing/voice/token', {
-      device_id: dispositivo,
-      platform: PIATTAFORMA,
-    }),
-  )
+export function etichettaTelefono(): string {
+  return `${Device.modelName || (Platform.OS === 'ios' ? 'iPhone' : 'Android')} (GestABLE)`
 }
 
-export async function disponibilita(
+/**
+ * Questo telefono riceve le chiamate: Odoo lo sveglia con la notifica di chiamata
+ * (PushKit su iPhone, Expo su Android). A ogni avvio e quando il token cambia.
+ */
+export async function registraTelefonoChiamate(
   server: string,
   dispositivo: string,
-  disponibile: boolean,
-  etichetta: string,
+  token: { voip?: string; expo?: string },
 ): Promise<void> {
+  const ambiente = (Constants.expoConfig?.extra as { apnsEnv?: string } | undefined)?.apnsEnv
   controlla(
-    await rpc<Esito>(server, '/ai_telemarketing/voice/availability', {
-      available: disponibile,
+    await rpc<Esito>(server, '/ai_telemarketing/mobile/call_device', {
       device_id: dispositivo,
-      device_label: etichetta,
       platform: PIATTAFORMA,
-      push: true,
+      label: etichettaTelefono(),
+      app_version: Application.nativeApplicationVersion || '',
+      ...(token.voip ? { voip_token: token.voip, apns_env: ambiente === 'sandbox' ? 'sandbox' : 'production' } : {}),
+      ...(token.expo ? { expo_token: token.expo } : {}),
     }),
   )
 }
 
-export async function battito(server: string, dispositivo: string, etichetta: string): Promise<void> {
-  await rpc<Esito>(server, '/ai_telemarketing/voice/heartbeat', {
-    device_id: dispositivo,
-    device_label: etichetta,
-    platform: PIATTAFORMA,
-    push: true,
-  })
+/** All'uscita (o «non disponibile»): questo telefono non riceve piu' chiamate. */
+export async function togliTelefonoChiamate(server: string, dispositivo: string): Promise<void> {
+  await rpc<Esito>(server, '/ai_telemarketing/mobile/call_device/remove', { device_id: dispositivo })
+}
+
+/**
+ * Il telefono svegliato dalla notifica e' registrato su Asterisk: il centralino
+ * (che intanto fa squillare chi chiama, al massimo 12 secondi) puo' mandare la chiamata.
+ */
+export async function prontoPerChiamata(server: string, callId: string): Promise<void> {
+  await rpc<Esito>(server, '/ai_telemarketing/mobile/call_ready', { call_id: callId })
 }
 
 export async function risposto(server: string, logId: string): Promise<void> {
@@ -75,10 +78,10 @@ export async function risposto(server: string, logId: string): Promise<void> {
 /**
  * Questa chiamata in arrivo squilla ancora, o un collega l'ha gia' presa?
  *
- * Su iPhone l'annullamento di Twilio puo' arrivare prima dell'invito, o non
- * arrivare: allora CallKit squilla per una chiamata che non c'e' piu'. Nel
- * dubbio (rete, server vecchio) si risponde di si': uno squillo di troppo e'
- * meglio di una chiamata persa.
+ * L'annullamento (notifica voipai_cancel o CANCEL SIP) puo' perdersi: allora
+ * il telefono squillerebbe per una chiamata che non c'e' piu'. Nel dubbio
+ * (rete, server vecchio) si risponde di si': uno squillo di troppo e' meglio
+ * di una chiamata persa.
  */
 export async function squillaAncora(server: string, logId: string): Promise<boolean> {
   try {
@@ -89,13 +92,6 @@ export async function squillaAncora(server: string, logId: string): Promise<bool
   } catch {
     return true
   }
-}
-
-export async function chiamataFinita(
-  server: string,
-  dati: { call_sid?: string; log_id?: string | null; duration: number; quality?: Qualita | null },
-): Promise<void> {
-  await rpc<Esito>(server, '/ai_telemarketing/voice/call_ended', { ...dati, recorded: false })
 }
 
 export type Contatto = {
@@ -123,20 +119,6 @@ export type Collega = { id: number; name: string; extension: string; available: 
 export async function colleghi(server: string): Promise<Collega[]> {
   const r = controlla(await rpc<Esito & { agents: Collega[] }>(server, '/ai_telemarketing/voice/agents'))
   return r.agents || []
-}
-
-export async function trasferisci(
-  server: string,
-  collega: number,
-  dati: { log_id?: string | null; call_sid?: string },
-): Promise<string> {
-  const r = controlla(
-    await rpc<Esito & { target: string }>(server, '/ai_telemarketing/voice/transfer', {
-      user_id: collega,
-      ...dati,
-    }),
-  )
-  return r.target
 }
 
 export type Preferenze = {

@@ -1,7 +1,8 @@
 /**
- * GestABLE nativo (solo iOS): chiamate chieste da Siri e dai Recenti del Telefono,
- * schermata CarPlay, scanner degli scontrini per le Spese. Opzionale: nelle build senza il modulo (o su Android) tutte
- * le funzioni non fanno nulla, cosi' lo stesso JavaScript va su ogni build.
+ * GestABLE nativo. iOS: chiamate chieste da Siri e dai Recenti del Telefono, schermata CarPlay,
+ * scanner degli scontrini per le Spese, token delle notifiche VoIP. Android: la chiamata in
+ * arrivo (notifica a tutto schermo). Opzionale: nelle build senza il modulo (o senza una
+ * funzione) tutto non fa nulla, cosi' lo stesso JavaScript va su ogni build.
  */
 
 import { requireOptionalNativeModule, type EventSubscription } from 'expo-modules-core'
@@ -63,13 +64,26 @@ type Eventi = {
   onSceltaAuto: (e: { numero: string }) => void
   onConnessioneAuto: (e: { collegata: boolean }) => void
   onLettaAuto: (e: { id: number }) => void
+  /** iOS: token PushKit nuovo ('' se iOS l'ha tolto). */
+  onTokenVoip: (e: { token: string }) => void
+  /** iOS: chiamata chiusa da un annullamento arrivato con la notifica VoIP. */
+  onChiamataChiusa: (e: { uuid: string }) => void
+  /** Android: «Rifiuta» nella notifica della chiamata in arrivo. */
+  onRifiutaChiamata: (e: { uuid: string }) => void
 }
 
 type Modulo = {
-  prendiNumeroInAttesa(): string | null
-  autoCollegata(): boolean
-  aggiornaAuto(d: DatiAuto): Promise<void>
-  chiediSiri(): Promise<boolean>
+  prendiNumeroInAttesa?(): string | null
+  autoCollegata?(): boolean
+  aggiornaAuto?(d: DatiAuto): Promise<void>
+  chiediSiri?(): Promise<boolean>
+  tokenVoip?(): string | null
+  mostraChiamataInArrivo?(uuid: string, nome: string, numero: string): void
+  togliChiamataInArrivo?(): void
+  microfonoInChiamata?(): boolean
+  schermoInteroConsentito?(): boolean
+  apriPermessoSchermoIntero?(): void
+  sopraBlocco?(attivo: boolean): void
   scannerScontrini?(): boolean
   scansionaScontrino?(): Promise<string[]>
   scegliFotoScontrino?(): Promise<string[]>
@@ -84,19 +98,54 @@ const modulo = requireOptionalNativeModule<Modulo>('GestableNativo')
 export const nativoDisponibile = !!modulo
 
 export function prendiNumeroInAttesa(): string | null {
-  return modulo?.prendiNumeroInAttesa() ?? null
+  return modulo?.prendiNumeroInAttesa?.() ?? null
 }
 
 export function autoCollegata(): boolean {
-  return modulo?.autoCollegata() ?? false
+  return modulo?.autoCollegata?.() ?? false
 }
 
 export async function aggiornaAuto(d: DatiAuto): Promise<void> {
-  await modulo?.aggiornaAuto(d)
+  await modulo?.aggiornaAuto?.(d)
 }
 
 export async function chiediSiri(): Promise<boolean> {
-  return modulo ? modulo.chiediSiri() : false
+  return modulo?.chiediSiri ? modulo.chiediSiri() : false
+}
+
+// ---------------------------------------------------------------- chiamate (Asterisk)
+
+/** iOS: token PushKit esadecimale delle notifiche di chiamata, null finche' iOS non lo da'. */
+export function tokenVoip(): string | null {
+  return modulo?.tokenVoip?.() || null
+}
+
+/** Android: notifica di chiamata in arrivo (squillo, schermo intero, Rispondi e Rifiuta). */
+export function mostraChiamataInArrivo(uuid: string, nome: string, numero: string): void {
+  modulo?.mostraChiamataInArrivo?.(uuid, nome, numero)
+}
+
+export function togliChiamataInArrivo(): void {
+  modulo?.togliChiamataInArrivo?.()
+}
+
+/** Android: chiamata risposta, il microfono resta acceso anche con l'app in secondo piano. */
+export function microfonoInChiamata(): boolean {
+  return modulo?.microfonoInChiamata?.() ?? false
+}
+
+/** Android 14+: l'utente ha consentito la chiamata a tutto schermo? (true dove non serve). */
+export function schermoInteroConsentito(): boolean {
+  return modulo?.schermoInteroConsentito?.() ?? true
+}
+
+export function apriPermessoSchermoIntero(): void {
+  modulo?.apriPermessoSchermoIntero?.()
+}
+
+/** Android: durante una chiamata l'app si mostra sopra lo schermo bloccato. */
+export function sopraBlocco(attivo: boolean): void {
+  modulo?.sopraBlocco?.(attivo)
 }
 
 /**

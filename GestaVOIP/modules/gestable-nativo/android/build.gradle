@@ -1,0 +1,22 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.ticinoweb.gestable'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.gestablenativo"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
+
+dependencies {
+  // VoiceConnectionService: «Rifiuta» dalla notifica chiude la chiamata anche senza JavaScript,
+  // e durante la chiamata il servizio in primo piano aggiunge il microfono.
+  implementation project(':react-native-callkeep')
+  implementation 'androidx.core:core-ktx:1.13.1'
+}

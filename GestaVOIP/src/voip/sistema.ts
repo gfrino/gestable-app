@@ -1,0 +1,208 @@
+/**
+ * Le chiamate come le vede il sistema: CallKit su iPhone, ConnectionService su
+ * Android (react-native-callkeep, modo «self-managed»).
+ *
+ * Squillo e schermata della chiamata in arrivo li fa il sistema (iPhone) o la
+ * notifica a tutto schermo del modulo gestable-nativo (Android): l'app non ne
+ * disegna un'altra sopra. Anche le chiamate in uscita passano da qui, cosi' il
+ * sistema da' l'audio all'app, mostra la chiamata sullo schermo bloccato e la
+ * mette nei Recenti.
+ *
+ * Ogni chiamata in arrivo ha una UUID ricavata dal suo call_id (il registro in
+ * Odoo): notifica e INVITE SIP della stessa chiamata hanno la stessa UUID e il
+ * sistema non mostra mai due chiamate. La stessa formula e' in
+ * plugins/chiamate-voip-ios.js (ChiamateVoip.uuid).
+ */
+
+import * as Crypto from 'expo-crypto'
+import { Platform } from 'react-native'
+import RNCallKeep, { type AudioRoute, type EventsPayload, type Events } from 'react-native-callkeep'
+import { RTCAudioSession } from 'react-native-webrtc'
+import { t } from '../i18n'
+import { segnalaErrore } from '../ui/crash'
+
+/** UUID della chiamata dal call_id: SHA-256 di «voipai:<call_id>», versione 5. */
+export async function uuidChiamata(callId: string): Promise<string> {
+  const h = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, `voipai:${callId}`)
+  const b = h.slice(0, 32).split('')
+  b[12] = '5'
+  b[16] = ((parseInt(b[16], 16) & 0x3) | 0x8).toString(16)
+  const x = b.join('').toLowerCase()
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20, 32)}`
+}
+
+export function uuidNuova(): string {
+  return Crypto.randomUUID().toLowerCase()
+}
+
+let pronto: Promise<void> | null = null
+
+/** Una volta per avvio, prima di mostrare o avviare chiamate (anche dal task in background). */
+export function preparaSistema(): Promise<void> {
+  if (!pronto) {
+    pronto = RNCallKeep.setup({
+      // Su iPhone CallKit e' gia' configurato dal codice nativo (ChiamateVoip.swift):
+      // questa parte la ignora.
+      ios: { appName: 'GestABLE', supportsVideo: false, includesCallsInRecents: true },
+      android: {
+        alertTitle: t('telefono.permessoTitolo'),
+        alertDescription: t('telefono.permessoTesto'),
+        cancelButton: t('comune.annulla'),
+        okButton: t('telefono.ok'),
+        additionalPermissions: [],
+        selfManaged: true,
+        foregroundService: {
+          channelId: 'chiamata_in_corso',
+          channelName: t('telefono.canaleInCorso'),
+          notificationTitle: t('telefono.notificaInCorso'),
+          notificationIcon: 'ic_launcher',
+          // Solo «phoneCall» mentre squilla: il microfono lo aggiunge il modulo
+          // gestable-nativo dopo la risposta (Android lo vieta dal secondo piano).
+          foregroundServiceType: 4,
+        },
+      },
+    })
+      .then(() => {
+        if (Platform.OS === 'android') {
+          RNCallKeep.setAvailable(true)
+        }
+      })
+      .catch((e) => {
+        pronto = null
+        segnalaErrore(e, 'CallKeep setup')
+      })
+  }
+  return pronto
+}
+
+export function mostraInArrivo(uuid: string, numero: string, nome: string) {
+  RNCallKeep.displayIncomingCall(uuid, numero || '?', nome || numero, 'number', false)
+}
+
+export function avviaInUscita(uuid: string, numero: string, nome: string) {
+  RNCallKeep.startCall(uuid, numero, nome || numero, 'number', false)
+}
+
+/** La chiamata e' collegata (audio in corso). */
+export function collegata(uuid: string, uscita: boolean) {
+  if (Platform.OS === 'ios') {
+    if (uscita) {
+      RNCallKeep.reportConnectedOutgoingCallWithUUID(uuid)
+    }
+  } else {
+    RNCallKeep.setCurrentCallActive(uuid)
+  }
+}
+
+export const FINE = { fallita: 1, chiusaDallAltro: 2, senzaRisposta: 3, rispostoAltrove: 4 } as const
+
+/** Chiusa dall'altra parte o dal centralino: il sistema la toglie senza chiedere nulla. */
+export function chiusa(uuid: string, motivo: number) {
+  RNCallKeep.reportEndCallWithUUID(uuid, motivo)
+}
+
+/** Chiusa da qui (tasto dell'app): il sistema la chiude e manda endCall. */
+export function chiudi(uuid: string) {
+  RNCallKeep.endCall(uuid)
+}
+
+export function rispondi(uuid: string) {
+  RNCallKeep.answerIncomingCall(uuid)
+}
+
+export function muto(uuid: string, si: boolean) {
+  RNCallKeep.setMutedCall(uuid, si)
+}
+
+export function attesa(uuid: string, si: boolean) {
+  RNCallKeep.setOnHold(uuid, si)
+}
+
+// ---------------------------------------------------------------- audio
+
+export type UscitaAudio = { nome: string; tipo: 'vivavoce' | 'telefono' | 'bluetooth' | 'cuffie'; scelta: boolean }
+
+function tipoAudio(r: AudioRoute): UscitaAudio['tipo'] {
+  const x = `${r.type} ${r.name}`.toLowerCase()
+  if (x.includes('speaker')) {
+    return 'vivavoce'
+  }
+  if (x.includes('bluetooth')) {
+    return 'bluetooth'
+  }
+  if (x.includes('headset') || x.includes('headphone') || x.includes('usb')) {
+    return 'cuffie'
+  }
+  return 'telefono'
+}
+
+export async function usciteAudio(): Promise<UscitaAudio[]> {
+  try {
+    const r = await RNCallKeep.getAudioRoutes()
+    return (r || []).map((x) => ({ nome: x.name, tipo: tipoAudio(x), scelta: !!x.selected }))
+  } catch {
+    return []
+  }
+}
+
+export async function scegliUscita(uuid: string, u: UscitaAudio) {
+  await RNCallKeep.setAudioRoute(uuid, u.nome)
+}
+
+// ---------------------------------------------------------------- eventi
+
+export type Gestori = {
+  [E in Events]?: (dati: EventsPayload[E]) => void
+}
+
+/**
+ * Ascolta gli eventi del sistema. Gli eventi arrivati prima che il JavaScript
+ * partisse (risposta da CallKit con l'app chiusa) si consegnano subito, in ordine.
+ */
+export function ascoltaSistema(gestori: Gestori): () => void {
+  const sub = (Object.keys(gestori) as Events[]).map((nome) =>
+    RNCallKeep.addEventListener(nome, ((dati: unknown) => (gestori[nome] as ((d: unknown) => void) | undefined)?.(dati)) as never),
+  )
+  if (Platform.OS === 'ios') {
+    // CallKit attiva l'audio solo quando la chiamata e' davvero sua: WebRTC deve saperlo.
+    sub.push(RNCallKeep.addEventListener('didActivateAudioSession', () => RTCAudioSession.audioSessionDidActivate()))
+    sub.push(RNCallKeep.addEventListener('didDeactivateAudioSession', () => RTCAudioSession.audioSessionDidDeactivate()))
+  }
+  RNCallKeep.getInitialEvents()
+    .then((eventi) => {
+      RNCallKeep.clearInitialEvents()
+      for (const e of eventi || []) {
+        const nome = (Object.keys(NOMI) as Events[]).find((k) => NOMI[k] === e.name)
+        if (!nome) {
+          continue
+        }
+        if (Platform.OS === 'ios' && nome === 'didActivateAudioSession') {
+          RTCAudioSession.audioSessionDidActivate()
+        }
+        ;(gestori[nome] as ((d: unknown) => void) | undefined)?.(e.data)
+      }
+    })
+    .catch(() => undefined)
+  return () => sub.forEach((s) => s.remove())
+}
+
+const NOMI: Record<Events, string> = {
+  didReceiveStartCallAction: 'RNCallKeepDidReceiveStartCallAction',
+  answerCall: 'RNCallKeepPerformAnswerCallAction',
+  endCall: 'RNCallKeepPerformEndCallAction',
+  didActivateAudioSession: 'RNCallKeepDidActivateAudioSession',
+  didDeactivateAudioSession: 'RNCallKeepDidDeactivateAudioSession',
+  didDisplayIncomingCall: 'RNCallKeepDidDisplayIncomingCall',
+  didPerformSetMutedCallAction: 'RNCallKeepDidPerformSetMutedCallAction',
+  didToggleHoldCallAction: 'RNCallKeepDidToggleHoldAction',
+  didChangeAudioRoute: 'RNCallKeepDidChangeAudioRoute',
+  didPerformDTMFAction: 'RNCallKeepDidPerformDTMFAction',
+  showIncomingCallUi: 'RNCallKeepShowIncomingCallUi',
+  silenceIncomingCall: 'RNCallKeepOnSilenceIncomingCall',
+  createIncomingConnectionFailed: 'RNCallKeepOnIncomingConnectionFailed',
+  startCallFailed: 'RNCallKeepStartCallFailed',
+  checkReachability: 'RNCallKeepCheckReachability',
+  didResetProvider: 'RNCallKeepProviderReset',
+  didLoadWithEvents: 'RNCallKeepDidLoadWithEvents',
+  onHasActiveCall: 'RNCallKeepHasActiveCall',
+}

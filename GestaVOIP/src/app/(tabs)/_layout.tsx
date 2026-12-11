@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons'
-import { Tabs, useRouter } from 'expo-router'
+import { Tabs, usePathname, useRouter } from 'expo-router'
 import { useEffect, useRef } from 'react'
-import { Image } from 'react-native'
+import { Image, Platform } from 'react-native'
 import { ICONE_SCHEDE, MENU, ROTTA, SCHEDE, schedaAvvio, schedeVisibili, titoloScheda, useAspetto, type Scheda } from '../../ui/Aspetto'
 import { useDisponibili } from '../../ui/disponibili'
 import { useMenu } from '../../ui/MenuLaterale'
@@ -20,14 +20,19 @@ export default function LayoutSchede() {
   const disponibili = useDisponibili()
   const { contatori } = useMenu()
   const router = useRouter()
+  const percorso = usePathname()
   const aperta = useRef(false)
 
   // La schermata della chiamata si apre da sola quando una chiamata parte o
   // viene accettata (anche da CallKit, con l'app ripresa dallo schermo
-  // bloccato), e si chiude quando la chiamata finisce.
+  // bloccato), e si chiude quando la chiamata finisce. Su Android anche mentre
+  // squilla: li' Rispondi e Rifiuta sono nella schermata (su iPhone li da' CallKit).
+  // La puo' aver gia' aperta la notifica della chiamata (gestavoip://chiamata).
   useEffect(() => {
-    const viva = !!chiamata && chiamata.fase !== 'in-arrivo'
-    if (viva && !aperta.current) {
+    const viva = !!chiamata && (chiamata.fase !== 'in-arrivo' || Platform.OS === 'android')
+    if (viva && !aperta.current && percorso === '/chiamata') {
+      aperta.current = true
+    } else if (viva && !aperta.current) {
       aperta.current = true
       router.push('/chiamata')
     } else if (!chiamata && aperta.current) {
@@ -36,7 +41,7 @@ export default function LayoutSchede() {
         router.back()
       }
     }
-  }, [chiamata, router])
+  }, [chiamata, router, percorso])
 
   // Ordine scelto in Impostazioni; la prima scheda visibile si apre all'avvio.
   // Ogni schermata di app/(tabs) va dichiarata: quelle non in basso con href null

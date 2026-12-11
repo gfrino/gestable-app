@@ -1,0 +1,222 @@
+/**
+ * Il collegamento SIP con Asterisk: JsSIP (la stessa versione del softphone di
+ * Odoo, sip_engine.js di VOIP AI) sopra react-native-webrtc.
+ *
+ * Il telefono si collega a wss://<dominio di Odoo>/voipai/ws con l'account
+ * dell'utente (u<id>, /ai_telemarketing/mobile/sip); l'audio va dal telefono
+ * direttamente ad Asterisk (DTLS-SRTP, ICE), poi alla linea VoipTel.
+ *
+ * Qui c'e' solo il trasporto: chi squilla, CallKit/ConnectionService e lo stato
+ * mostrato sono in telefono.ts.
+ */
+
+import * as Application from 'expo-application'
+import { Platform } from 'react-native'
+import { registerGlobals } from 'react-native-webrtc'
+import { t } from '../i18n'
+
+// JsSIP usa le API WebRTC del browser (RTCPeerConnection, getUserMedia): su
+// React Native le da' react-native-webrtc. Va fatto prima di caricare JsSIP.
+registerGlobals()
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const JsSIP = require('jssip') as typeof import('jssip')
+type UA = import('jssip').UA
+export type SessioneSip = import('jssip').RTCSession
+
+JsSIP.debug.disable()
+
+/** L'account SIP dell'utente, come lo da' Odoo (/ai_telemarketing/mobile/sip). */
+export type ContoSip = {
+  ws_url: string
+  uri: string
+  username: string
+  password: string
+  display_name: string
+  /** Le chiamate in uscita di questo utente passano da Asterisk (linea VoipTel). */
+  outbound: boolean
+}
+
+/** Una chiamata arrivata da Asterisk (INVITE). */
+export type InvitoSip = {
+  sessione: SessioneSip
+  numero: string
+  nome: string
+  /** Header X-VoipAI-Log: il registro della chiamata in Odoo, lo stesso call_id della notifica. */
+  logId: string | null
+}
+
+type Ascoltatori = {
+  registrato: () => void
+  nonRegistrato: (motivo: string) => void
+  invito: (invito: InvitoSip) => void
+}
+
+// Nessun server STUN/TURN, come il softphone di Odoo: Asterisk ha l'indirizzo
+// pubblico e impara quello del telefono dai controlli ICE.
+const PC_CONFIG = { iceServers: [] }
+const AUDIO = { audio: true, video: false }
+
+/** Perche' una chiamata non e' partita o una registrazione e' fallita, in parole semplici. */
+export function motivoSip(causa: string | null | undefined): string {
+  const chiavi: Record<string, string> = {
+    Busy: 'telefono.sip.occupato',
+    Rejected: 'telefono.sip.rifiutata',
+    Unavailable: 'telefono.sip.nonRaggiungibile',
+    'Not Found': 'telefono.sip.inesistente',
+    'Address Incomplete': 'telefono.sip.incompleto',
+    'Incompatible SDP': 'telefono.sip.audioIncompatibile',
+    'Authentication Error': 'telefono.sip.autenticazione',
+    'Connection Error': 'telefono.sip.collegamento',
+    'Request Timeout': 'telefono.sip.nonRisponde',
+    'No Answer': 'telefono.sip.nessunaRisposta',
+    'User Denied Media Access': 'telefono.sip.microfono',
+  }
+  const chiave = causa ? chiavi[causa] : undefined
+  return chiave ? t(chiave as never) : t('telefono.sip.nonRiuscita', { causa: causa || '?' })
+}
+
+export class MotoreSip {
+  private ua: UA | null = null
+  private fermato = false
+
+  /**
+   * `ricevi` false («non disponibile»): ci si collega ad Asterisk solo per
+   * chiamare, senza registrarsi, e il centralino non manda chiamate.
+   */
+  constructor(
+    readonly conto: ContoSip,
+    private readonly dispositivo: string,
+    readonly ricevi: boolean,
+    private readonly su: Ascoltatori,
+  ) {}
+
+  get host(): string {
+    return this.conto.uri.split('@')[1] || ''
+  }
+
+  /** Pronto per chiamare (e, se `ricevi`, per ricevere). */
+  registrato(): boolean {
+    return this.ricevi ? !!this.ua?.isRegistered() : !!this.ua?.isConnected()
+  }
+
+  avvia() {
+    if (this.ua) {
+      if (this.ricevi && !this.ua.isRegistered()) {
+        this.ua.register()
+      }
+      return
+    }
+    this.fermato = false
+    const versione = Application.nativeApplicationVersion || ''
+    const ua = new JsSIP.UA({
+      sockets: [new JsSIP.WebSocketInterface(this.conto.ws_url)],
+      uri: this.conto.uri,
+      authorization_user: this.conto.username,
+      password: this.conto.password,
+      display_name: this.conto.display_name,
+      register: this.ricevi,
+      register_expires: 300,
+      session_timers: false,
+      user_agent: `GestABLE ${Platform.OS} ${versione}`.trim(),
+      connection_recovery_min_interval: 2,
+      connection_recovery_max_interval: 30,
+    })
+    // Asterisk sa quale telefono si e' appena svegliato per una notifica.
+    ua.registrator().setExtraHeaders([`X-VoipAI-Device: ${this.dispositivo}`])
+    ua.on('registered', () => this.su.registrato())
+    ua.on('connected', () => {
+      if (!this.ricevi) {
+        this.su.registrato()
+      }
+    })
+    ua.on('unregistered', () => {
+      if (!this.fermato) {
+        this.su.nonRegistrato('')
+      }
+    })
+    ua.on('registrationFailed', (e) => this.su.nonRegistrato(motivoSip(e.cause)))
+    ua.on('disconnected', () => {
+      if (!this.fermato) {
+        this.su.nonRegistrato(motivoSip('Connection Error'))
+      }
+    })
+    ua.on('newRTCSession', (e) => {
+      if (e.originator !== 'remote') {
+        return
+      }
+      const chi = e.session.remote_identity
+      const numero = chi?.uri?.user || ''
+      const nome = chi?.display_name || ''
+      this.su.invito({
+        sessione: e.session,
+        numero,
+        nome: nome && nome !== numero ? nome : '',
+        logId: e.request.getHeader('X-VoipAI-Log') || null,
+      })
+    })
+    this.ua = ua
+    ua.start()
+  }
+
+  /** Registrato entro `ms` millisecondi? Avvia la registrazione se serve. */
+  async pronto(ms: number): Promise<boolean> {
+    if (this.registrato()) {
+      return true
+    }
+    this.avvia()
+    const ua = this.ua
+    if (!ua) {
+      return false
+    }
+    const evento = this.ricevi ? 'registered' : 'connected'
+    return new Promise((fatto) => {
+      const fine = (esito: boolean) => {
+        clearTimeout(timer)
+        ua.off(evento, si)
+        fatto(esito)
+      }
+      const si = () => fine(true)
+      const timer = setTimeout(() => fine(this.registrato()), ms)
+      ua.on(evento, si)
+    })
+  }
+
+  /** Chiamata in uscita: `res` e' la scheda di Odoo da cui parte («crm.lead,12»). */
+  chiama(numero: string, res?: { model: string; id: number }): SessioneSip {
+    if (!this.ua || !this.registrato()) {
+      throw new Error(t('telefono.sip.nonCollegato'))
+    }
+    const extraHeaders = res ? [`X-VoipAI-Res: ${res.model},${res.id}`] : []
+    return this.ua.call(`sip:${numero}@${this.host}`, {
+      mediaConstraints: AUDIO,
+      extraHeaders,
+      pcConfig: PC_CONFIG,
+    })
+  }
+
+  rispondi(sessione: SessioneSip) {
+    sessione.answer({ mediaConstraints: AUDIO, pcConfig: PC_CONFIG })
+  }
+
+  /**
+   * Toni DTMF (menu vocali). Nel flusso audio (RFC 2833) come il softphone di
+   * Odoo quando WebRTC lo permette; altrimenti con SIP INFO, che Asterisk accetta.
+   */
+  toni(sessione: SessioneSip, cifre: string) {
+    const nelFlusso = !!sessione.connection?.getSenders?.().some((s) => !!(s as { dtmf?: unknown }).dtmf)
+    const via = JsSIP.C.DTMF_TRANSPORT
+    sessione.sendDTMF(cifre, { transportType: nelFlusso ? via.RFC2833 : via.INFO })
+  }
+
+  /** Toglie la registrazione e chiude il collegamento (stop() di JsSIP manda prima l'UNREGISTER). */
+  ferma() {
+    this.fermato = true
+    try {
+      this.ua?.stop()
+    } catch {
+      // gia' fermo
+    }
+    this.ua = null
+  }
+}

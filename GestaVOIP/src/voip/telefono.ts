@@ -1,81 +1,77 @@
 /**
- * Il telefono: registrazione su Twilio, chiamate in entrata e in uscita, e
- * soprattutto cosa fare quando qualcosa va storto.
+ * Il telefono: SIP su Asterisk (linea VoipTel), chiamate in entrata e in
+ * uscita, e soprattutto cosa fare quando qualcosa va storto.
  *
- * La differenza fra un softphone che funziona e uno di cui ci si fida non sta
- * nelle chiamate riuscite: sta in cosa succede quando la rete cade, il token
- * scade o il telefono si risveglia dopo una notte in tasca. I tre casi sono
- * gestiti qui esplicitamente.
+ * Come arriva una chiamata (docs/MOBILE_SIP.md di VOIP AI):
+ * 1. Odoo manda la notifica di chiamata (PushKit su iPhone, Expo su Android).
+ * 2. Il telefono mostra subito la chiamata (CallKit / notifica a tutto schermo)
+ *    e si registra su Asterisk, con l'header X-VoipAI-Device.
+ * 3. Appena registrato dice «pronto» (call_ready): Asterisk manda l'INVITE con
+ *    X-VoipAI-Log = call_id, e la chiamata gia' sullo schermo si aggancia a lui.
+ *    Se l'utente ha gia' risposto, si risponde subito all'INVITE.
+ * Con l'app aperta il telefono e' gia' registrato e l'INVITE arriva da solo.
  *
- * Squillo e schermata della chiamata in arrivo NON sono rifatti qui: su iOS
- * li disegna CallKit, su Android il servizio dell'SDK Twilio. Rifarli darebbe
- * due schermate sovrapposte, ed e' il motivo per cui diversi softphone si
- * comportano male con il telefono bloccato.
+ * Squillo e schermata della chiamata in arrivo NON sono rifatti qui: su iPhone
+ * li disegna CallKit, su Android la notifica di chiamata del sistema. Tutti i
+ * tasti (rispondi, rifiuta, riaggancia, muto, attesa) passano dal sistema
+ * (sistema.ts), cosi' app, schermo bloccato, auricolari e CarPlay restano d'accordo.
+ *
+ * Non c'e' piu' il trasferimento: con SIP lo fa il centralino nel softphone di
+ * Odoo. Il registro della chiamata lo chiude Asterisk, non il telefono.
  */
 
-import * as Device from 'expo-device'
 import * as SecureStore from 'expo-secure-store'
 import { AppState, Linking, Platform, type NativeEventSubscription } from 'react-native'
-import { AudioDevice, Call, CallInvite, Voice } from '@twilio/voice-react-native-sdk'
+import { permissions } from 'react-native-webrtc'
 import { t } from '../i18n'
 import { ErroreOdoo } from '../odoo/client'
 import { idDispositivo, type Sessione } from '../odoo/sessione'
-import * as api from './api'
 import { segnalaErrore } from '../ui/crash'
+import * as nativo from '../../modules/gestable-nativo'
+import * as api from './api'
+import { tokenExpo } from './notificheChiamata'
+import { MotoreSip, motivoSip, type ContoSip, type InvitoSip, type SessioneSip } from './sip'
+import * as sistema from './sistema'
+import type { UscitaAudio } from './sistema'
 
-// Si rinnova prima della scadenza: fra i due momenti c'e' il tempo per
-// accorgersi che il rinnovo e' fallito e riprovare.
-const ANTICIPO_RINNOVO_MS = 5 * 60 * 1000
+export type { UscitaAudio } from './sistema'
+
 // Attese fra un tentativo e l'altro: crescono, ma non ci si arrende mai.
 const ATTESE_MS = [2_000, 5_000, 15_000, 30_000, 60_000]
-const BATTITO_MS = 5 * 60 * 1000
 // Mentre squilla, ogni quanto si chiede a Odoo se un collega ha gia' risposto.
 const CONTROLLO_SQUILLO_MS = 4_000
+// Dalla notifica all'INVITE: Asterisk fa squillare chi chiama al massimo 12 s
+// mentre aspetta i telefoni; oltre, la chiamata e' andata altrove.
+const ATTESA_INVITO_MS = 45_000
+// Registrazione dopo una notifica: oltre, Asterisk non aspetta piu'.
+const ATTESA_REGISTRAZIONE_MS = 10_000
+const MOSTRA_FINE_MS = 1_500
 
-export type Registrazione = 'spento' | 'collegamento' | 'pronto' | 'senza-push' | 'guasto'
+export type Registrazione = 'spento' | 'collegamento' | 'pronto' | 'senza-sip' | 'guasto'
 
-export type Fase = 'composizione' | 'squillo' | 'in-arrivo' | 'connessa' | 'riconnessione' | 'finita'
+export type Fase = 'composizione' | 'squillo' | 'in-arrivo' | 'collegamento' | 'connessa' | 'riconnessione' | 'finita'
 
 export type Chiamata = {
   direzione: 'uscita' | 'entrata'
   numero: string
   nome: string
+  /** Il registro della chiamata in Odoo (call_id della notifica, X-VoipAI-Log). */
   logId: string | null
-  /** Chiamata da un collega (interno): niente registro da chiudere ne' trasferimento. */
-  interna?: boolean
-  sid?: string
+  /** La chiamata per il sistema (CallKit / ConnectionService). */
+  uuid: string
   fase: Fase
   inizio: number | null
   muto: boolean
   attesa: boolean
-  /** Avvisi di qualita' dell'SDK in questo momento (rete debole, microfono muto). */
+  /** Avvisi sulla linea in questo momento (rete debole). */
   avvisi: string[]
+  /** Perche' la chiamata non e' riuscita, in parole semplici. */
+  errore?: string
 }
-
-/**
- * Com'e' andato l'audio, misurato dall'SDK durante la chiamata: va a Odoo con
- * la fine della chiamata, cosi' «non ti sentivo bene» si puo' verificare.
- * La perdita in uscita e' quella che dice il lato remoto (RTCP): e' il dato
- * di «non mi sentono».
- */
-export type Qualita = {
-  platform: string
-  codec: string
-  samples: number
-  warnings: string[]
-  mos_min: number | null
-  mos_avg: number | null
-  uplink_loss_pct: number | null
-  downlink_loss_pct: number | null
-  jitter_max_ms: number | null
-  rtt_max_ms: number | null
-}
-
-const MISURA_MS = 5_000
 
 export type StatoTelefono = {
   registrazione: Registrazione
-  /** Il perche' del guasto, cosi' come lo dice il server o l'SDK (non tradotto). */
+  /** Il perche' del guasto, gia' in parole semplici. */
   motivo: string
   /** Tentativo di registrazione fallito (0 = nessuno): il testo lo compone la UI nella lingua scelta. */
   tentativo: number
@@ -83,10 +79,14 @@ export type StatoTelefono = {
   occupato: boolean
   disponibile: boolean
   chiamata: Chiamata | null
-  audio: AudioDevice[]
-  audioScelto: AudioDevice | null
+  /** Uscite audio possibili durante la chiamata (telefono, vivavoce, Bluetooth). */
+  audio: UscitaAudio[]
   /** Impostazione di questo telefono: le chiamate fatte dall'app escono dalla linea del cellulare, non da GestABLE. */
   lineaCellulare: boolean
+  /** L'utente puo' chiamare verso l'esterno con GestABLE (la sua linea e' VoipTel). */
+  uscita: boolean
+  /** Android 14+: la chiamata in arrivo puo' accendere lo schermo (permesso «schermo intero»). */
+  schermoIntero: boolean
 }
 
 type Ascoltatore = (stato: StatoTelefono) => void
@@ -99,41 +99,92 @@ const STATO_INIZIALE: StatoTelefono = {
   disponibile: true,
   chiamata: null,
   audio: [],
-  audioScelto: null,
   lineaCellulare: false,
+  uscita: true,
+  schermoIntero: true,
+}
+
+/** Notifica di chiamata (PushKit o Expo), come la manda Odoo. */
+export type DatiNotifica = {
+  type?: string
+  call_id?: string
+  caller?: string
+  caller_name?: string
+  expires?: number | string
+}
+
+/** La chiamata in corso, con quello che serve solo qui. */
+type Corrente = {
+  uuid: string
+  callId: string | null
+  direzione: 'uscita' | 'entrata'
+  sessione: SessioneSip | null
+  /** L'utente ha risposto (anche prima che arrivasse l'INVITE). */
+  risposta: boolean
+  chiusa: boolean
+  attesaInvito: ReturnType<typeof setTimeout> | null
+  controlloSquillo: ReturnType<typeof setInterval> | null
 }
 
 const CHIAVE_LINEA = 'gestavoip.lineaCellulare'
+const CHIAVE_DISPONIBILE = 'gestavoip.disponibile'
+// Copia dell'account SIP: la password resta solo nel portachiavi del telefono.
+// Serve quando una notifica sveglia il telefono e Odoo non risponde subito.
+const CHIAVE_SIP = 'gestavoip.sip'
 
-/** Un interno di un collega (poche cifre) si chiama sempre con GestABLE: dalla linea del cellulare non esiste. */
+/** Un interno di un collega (poche cifre): in SIP non si chiama ancora. */
 function eInterno(numero: string): boolean {
   return numero.replace(/\D/g, '').length < 6 && !numero.startsWith('+')
 }
 
-function etichetta(): string {
-  return `${Device.modelName || (Platform.OS === 'ios' ? 'iPhone' : 'Android')} (GestABLE)`
+function scaduta(d: DatiNotifica): boolean {
+  const s = Number(d.expires || 0)
+  return s > 0 && s < Date.now() / 1000
 }
 
 export class Telefono {
-  private voice = new Voice()
   private sessione: Sessione | null = null
   private dispositivo = ''
   private stato: StatoTelefono = STATO_INIZIALE
   private ascoltatori = new Set<Ascoltatore>()
-  private rinnovo: ReturnType<typeof setTimeout> | null = null
-  private battito: ReturnType<typeof setInterval> | null = null
+  private conto: ContoSip | null = null
+  private motore: MotoreSip | null = null
+  private corrente: Corrente | null = null
+  /** Chiamate annullate o rifiutate prima dell'INVITE: l'INVITE in ritardo si rifiuta. */
+  private chiuse = new Set<string>()
+  /** Chiamate a cui dire «pronto» appena registrati. */
+  private daAnnunciare = new Set<string>()
+  /** Risposte arrivate dal sistema prima della chiamata (eventi in coda all'avvio). */
+  private risposteInAnticipo = new Set<string>()
+  private tokenInviato = ''
+  private ascolto: (() => void)[] = []
   private appState: NativeEventSubscription | null = null
-  private invito: CallInvite | null = null
-  private controlloSquillo: ReturnType<typeof setInterval> | null = null
-  private call: Call | null = null
-  private avviato = false
   private generazione = 0
+  private avvio: Promise<void> | null = null
+  /** Si risolve quando Odoo (o la copia salvata) ha detto l'account SIP, anche «nessuno». */
+  private contoLetto: Promise<void> = new Promise(() => undefined)
+  private contoArrivato: () => void = () => undefined
   suSessioneScaduta: (() => void) | null = null
 
   constructor() {
-    SecureStore.getItemAsync(CHIAVE_LINEA)
-      .then((v) => this.aggiorna({ lineaCellulare: v === '1' }))
+    this.nuovaAttesaConto()
+    Promise.all([SecureStore.getItemAsync(CHIAVE_LINEA), SecureStore.getItemAsync(CHIAVE_DISPONIBILE)])
+      .then(([linea, disponibile]) => this.aggiorna({ lineaCellulare: linea === '1', disponibile: disponibile !== '0' }))
       .catch(() => undefined)
+  }
+
+  private nuovaAttesaConto() {
+    this.contoLetto = new Promise((fatto) => {
+      this.contoArrivato = fatto
+    })
+  }
+
+  /** Aspetta l'account SIP al massimo `ms` (avvio dalla notifica, prima chiamata). */
+  private async attendiConto(ms: number) {
+    if (this.conto) {
+      return
+    }
+    await Promise.race([this.contoLetto, new Promise((r) => setTimeout(r, ms))])
   }
 
   impostaLineaCellulare(valore: boolean) {
@@ -148,7 +199,7 @@ export class Telefono {
    * l'impostazione «Chiama con il cellulare» la fa il telefono con la sua SIM, altrimenti GestABLE.
    * CarPlay, Siri e i Recenti di iOS passano da chiama(): restano su GestABLE.
    */
-  async chiamaDaApp(numero: string, nome = '') {
+  async chiamaDaApp(numero: string, nome = '', res?: { model: string; id: number }) {
     if (this.stato.lineaCellulare && !eInterno(numero)) {
       const pulito = numero.replace(/[^\d+*#]/g, '')
       if (pulito) {
@@ -156,7 +207,7 @@ export class Telefono {
       }
       return
     }
-    await this.chiama(numero, nome)
+    await this.chiama(numero, nome, res)
   }
 
   osserva(fn: Ascoltatore): () => void {
@@ -178,7 +229,7 @@ export class Telefono {
 
   private aggiornaChiamata(parziale: Partial<Chiamata> | null) {
     if (parziale === null) {
-      this.aggiorna({ chiamata: null })
+      this.aggiorna({ chiamata: null, audio: [] })
       return
     }
     if (!this.stato.chiamata) {
@@ -187,151 +238,130 @@ export class Telefono {
     this.aggiorna({ chiamata: { ...this.stato.chiamata, ...parziale } })
   }
 
+  private inPrimoPiano(): boolean {
+    return AppState.currentState === 'active'
+  }
+
   // ------------------------------------------------------------------
   // Accensione
   // ------------------------------------------------------------------
-  async avvia(sessione: Sessione) {
+  /**
+   * Accende il telefono con la sessione. Si chiama dall'app, da CarPlay e dal
+   * risveglio per una notifica (anche senza schermata): le chiamate in piu' non fanno nulla.
+   */
+  avvia(sessione: Sessione): Promise<void> {
+    const stessa = this.sessione && this.sessione.server === sessione.server && this.sessione.utente.uid === sessione.utente.uid
     this.sessione = sessione
+    if (stessa && this.avvio) {
+      return this.avvio
+    }
+    this.avvio = this.accendi().catch((e) => {
+      this.avvio = null
+      segnalaErrore(e, 'avvio telefono')
+    })
+    return this.avvio
+  }
+
+  private async accendi() {
     this.dispositivo = await idDispositivo()
-    if (this.avviato) {
-      await this.registra('nuova sessione')
+    this.ascoltaTutto()
+    await sistema.preparaSistema()
+    this.aggiorna({ schermoIntero: nativo.schermoInteroConsentito() })
+    if (this.inPrimoPiano()) {
+      // Il microfono si chiede con l'app davanti, non durante la prima chiamata.
+      permissions.request({ name: 'microphone' }).catch(() => false)
+    }
+    // Non si aspetta: con Odoo che non risponde si riprova all'infinito.
+    void this.collega('avvio')
+  }
+
+  private ascoltaTutto() {
+    if (this.ascolto.length) {
       return
     }
-    this.avviato = true
-
-    this.voice.on(Voice.Event.CallInvite, (invito: CallInvite) => this.suInvito(invito))
-    this.voice.on(Voice.Event.Error, (errore: { message?: string }) => {
-      const motivo = errore?.message || t('telefono.erroreSconosciuto')
-      this.aggiorna({ registrazione: 'guasto', motivo, tentativo: 0 })
-      // Quasi sempre e' la rete o un token scaduto: si risolve riprovando.
-      void this.registra('errore: ' + motivo)
-    })
-    this.voice.on(Voice.Event.AudioDevicesUpdated, (dispositivi: AudioDevice[], scelto?: AudioDevice) => {
-      this.aggiorna({ audio: dispositivi, audioScelto: scelto || null })
-    })
-
-    if (Platform.OS === 'ios') {
-      // Senza, PushKit non consegna le chiamate a un'app chiusa.
-      await this.voice.initializePushRegistry().catch((e: unknown) => segnalaErrore(e, 'push registry'))
-    }
-
-    // Il telefono rimasto in tasca tutta la notte: il timer di rinnovo non e'
-    // scattato perche' il sistema l'ha sospeso, e al risveglio la
-    // registrazione puo' essere morta da ore. Al ritorno in primo piano si
-    // ri-registra sempre, senza dare per scontato niente.
+    this.ascolto.push(
+      sistema.ascoltaSistema({
+        didDisplayIncomingCall: (d) => {
+          const dati = d.payload as DatiNotifica | undefined
+          // Su iPhone la chiamata della notifica la mostra il codice nativo
+          // (ChiamateVoip.swift), anche ad app chiusa: qui arriva con i dati.
+          if (dati?.type === 'voipai_call' && d.callUUID) {
+            this.suNotifica(dati, d.callUUID.toLowerCase())
+          }
+        },
+        answerCall: ({ callUUID }) => this.suRisposta(callUUID.toLowerCase()),
+        endCall: ({ callUUID }) => this.suChiusuraUtente(callUUID.toLowerCase()),
+        didPerformSetMutedCallAction: ({ callUUID, muted }) => this.applicaMuto(callUUID.toLowerCase(), muted),
+        didToggleHoldCallAction: ({ callUUID, hold }) => this.applicaAttesa(callUUID.toLowerCase(), hold),
+        didPerformDTMFAction: ({ digits }) => this.toni(digits),
+        didChangeAudioRoute: () => void this.leggiAudio(),
+        showIncomingCallUi: ({ callUUID, handle, name }) => {
+          // Android, modo self-managed: la schermata di chiamata in arrivo la mette l'app.
+          nativo.mostraChiamataInArrivo(callUUID.toLowerCase(), name || handle, handle)
+        },
+        silenceIncomingCall: () => nativo.togliChiamataInArrivo(),
+        createIncomingConnectionFailed: ({ callUUID }) => {
+          // Android non ha potuto mostrare la chiamata (un'altra chiamata del telefono in corso).
+          const c = this.corrente
+          if (c && c.uuid === callUUID.toLowerCase()) {
+            this.rifiutaSip(c, 486)
+            this.chiudiCorrente(c, null)
+          }
+        },
+        startCallFailed: ({ callUUID }) => {
+          const c = this.corrente
+          if (c && c.uuid === callUUID.toLowerCase()) {
+            this.terminaSip(c)
+            this.chiudiCorrente(c, null, motivoSip('Rejected'))
+          }
+        },
+        didResetProvider: () => {
+          // CallKit si e' riavviato: le chiamate che aveva non esistono piu'.
+          const c = this.corrente
+          if (c) {
+            this.terminaSip(c)
+            this.chiudiCorrente(c, null)
+          }
+        },
+      }),
+    )
+    this.ascolto.push(
+      nativo.ascolta('onTokenVoip', ({ token }) => void this.registraDispositivo(token)),
+      nativo.ascolta('onChiamataChiusa', ({ uuid }) => this.suAnnullata(uuid.toLowerCase(), null)),
+      nativo.ascolta('onRifiutaChiamata', ({ uuid }) => this.suChiusuraUtente(uuid.toLowerCase())),
+    )
     this.appState = AppState.addEventListener('change', (s) => {
       if (s === 'active') {
-        void this.registra('risveglio')
-        this.avviaBattito()
-      } else {
-        this.fermaBattito()
+        this.aggiorna({ schermoIntero: nativo.schermoInteroConsentito() })
+        // Il telefono rimasto in tasca tutta la notte: la registrazione puo'
+        // essere morta da ore. Al ritorno in primo piano si ricollega sempre.
+        void this.collega('risveglio')
+      } else if (s === 'background') {
+        this.staccaSeLibero()
       }
     })
-
-    await this.riprendiChiamate()
-    await this.registra('avvio')
-    this.avviaBattito()
   }
 
-  /** Chiamate gia' in corso quando l'app parte (risposta da CallKit ad app chiusa). */
-  private async riprendiChiamate() {
-    try {
-      const chiamate = await this.voice.getCalls()
-      const viva = [...chiamate.values()][0]
-      if (viva) {
-        const param = viva.getCustomParameters() as Record<string, string>
-        this.aggiorna({
-          chiamata: {
-            direzione: 'entrata',
-            numero: param.caller || viva.getFrom() || '',
-            nome: param.caller_name || '',
-            logId: param.log_id || null,
-            interna: param.internal === '1',
-            sid: viva.getSid(),
-            fase: 'connessa',
-            inizio: viva.getInitialConnectedTimestamp()?.getTime() || Date.now(),
-            muto: !!viva.isMuted(),
-            attesa: !!viva.isOnHold(),
-            avvisi: [],
-          },
-        })
-        this.agganciaCall(viva)
-      }
-      // Un invito arrivato ad app chiusa, prima che qualcuno lo ascoltasse:
-      // senza agganciarlo nessuno chiederebbe se squilla ancora.
-      if (!viva && !this.invito) {
-        const inAttesa = [...(await this.voice.getCallInvites()).values()][0]
-        if (inAttesa) {
-          this.suInvito(inAttesa)
-        }
-      }
-      const audio = await this.voice.getAudioDevices()
-      this.aggiorna({ audio: audio.audioDevices, audioScelto: audio.selectedDevice || null })
-    } catch (e) {
-      segnalaErrore(e, 'ripresa chiamate')
-    }
-  }
-
-  // ------------------------------------------------------------------
-  // Registrazione e token
-  // ------------------------------------------------------------------
   /**
-   * Il nome sullo schermo di chiamata dell'iPhone (CallKit, anche a telefono
-   * bloccato). Di base iOS mostra il «from» di Twilio, che per le chiamate tra
-   * interni e' il codice tecnico «client:odoo_user_30__…». Con VOIP AI 2.38.1+
-   * ogni chiamata porta il parametro DisplayName e lo si mostra al suo posto.
-   * Con un server piu' vecchio il modello si toglie: iOS mostrerebbe
-   * «${DisplayName}» alla lettera. La scelta resta salvata nel telefono, cosi'
-   * vale anche per le chiamate che arrivano ad app chiusa.
+   * Account SIP, registrazione del telefono per le notifiche e, con l'app
+   * aperta o una chiamata in arrivo, registrazione su Asterisk.
    */
-  private nomeImpostato: boolean | null = null
-  private async nomeSulloSchermo(conNome: boolean) {
-    if (Platform.OS !== 'ios' || this.nomeImpostato === conNome) {
-      return
-    }
-    try {
-      await this.voice.setIncomingCallContactHandleTemplate(conNome ? '${DisplayName}' : undefined)
-      this.nomeImpostato = conNome
-    } catch (e) {
-      segnalaErrore(e, 'nome chiamante')
-    }
-  }
-
-  private async registra(motivo: string) {
-    if (!this.sessione || this.stato.chiamata) {
+  private async collega(motivo: string) {
+    if (!this.sessione) {
       return
     }
     const mia = ++this.generazione
-    if (this.rinnovo) {
-      clearTimeout(this.rinnovo)
-      this.rinnovo = null
-    }
     if (this.stato.registrazione !== 'pronto') {
       this.aggiorna({ registrazione: 'collegamento', motivo, occupato: false })
     }
-
     for (let tentativo = 0; mia === this.generazione; tentativo += 1) {
       try {
-        const token = await api.chiediToken(this.sessione.server, this.dispositivo)
+        const conto = await api.contoSip(this.sessione.server)
         if (mia !== this.generazione) {
           return
         }
-        if (token.push) {
-          await this.nomeSulloSchermo(!!token.display_name)
-          await this.voice.register(token.token)
-          if (this.stato.disponibile) {
-            await api.disponibilita(this.sessione.server, this.dispositivo, true, etichetta())
-          }
-          this.aggiorna({ registrazione: 'pronto', motivo: '', occupato: false })
-        } else {
-          // Senza Push Credential sul server Twilio non saprebbe come
-          // svegliare il telefono: le chiamate in uscita vanno, quelle in
-          // arrivo no. Meglio dirlo che fingere di essere raggiungibili.
-          this.aggiorna({ registrazione: 'senza-push', motivo: 'Push non configurate sul server', occupato: false })
-        }
-        const fra = Math.max(30_000, token.ttl * 1000 - ANTICIPO_RINNOVO_MS)
-        this.rinnovo = setTimeout(() => void this.registra('rinnovo programmato'), fra)
-        return
+        await this.usaConto(conto)
+        break
       } catch (e) {
         if (e instanceof ErroreOdoo && e.tipo === 'sessione') {
           // Qui insistere non serve: serve che l'operatore rientri.
@@ -339,76 +369,263 @@ export class Telefono {
           this.suSessioneScaduta?.()
           return
         }
+        // Odoo non risponde: con la copia salvata ci si registra lo stesso.
+        if (!this.conto) {
+          const salvato = await SecureStore.getItemAsync(CHIAVE_SIP).catch(() => null)
+          if (salvato && mia === this.generazione) {
+            try {
+              await this.usaConto(JSON.parse(salvato) as ContoSip, false)
+            } catch {
+              // copia illeggibile: si aspetta Odoo
+            }
+          }
+        }
         const occupato = e instanceof ErroreOdoo && e.tipo === 'occupato'
-        const messaggio = e instanceof Error ? e.message : String(e)
-        this.aggiorna({ registrazione: 'guasto', motivo: messaggio, tentativo: tentativo + 1, occupato })
+        if (this.stato.registrazione !== 'pronto') {
+          const messaggio = e instanceof Error ? e.message : String(e)
+          this.aggiorna({ registrazione: 'guasto', motivo: messaggio, tentativo: tentativo + 1, occupato })
+        }
         await new Promise((r) => setTimeout(r, ATTESE_MS[Math.min(tentativo, ATTESE_MS.length - 1)]))
       }
     }
+    if (mia === this.generazione && this.conto) {
+      void this.registraDispositivo()
+    }
   }
 
-  private avviaBattito() {
-    this.fermaBattito()
-    this.battito = setInterval(() => {
-      if (this.sessione && this.stato.disponibile) {
-        api.battito(this.sessione.server, this.dispositivo, etichetta()).catch(() => {
-          // Un battito perso non conta: il telefono resta nel centralino per
-          // via delle push, il battito serve solo a dire "l'app e' aperta".
-        })
+  private async usaConto(conto: ContoSip | null, salva = true) {
+    if (!conto) {
+      // Niente Asterisk o niente softphone per questo utente: l'app funziona,
+      // ma non chiama e non riceve (il Tastierino lo spiega).
+      this.staccaSip()
+      this.conto = null
+      this.contoArrivato()
+      await SecureStore.deleteItemAsync(CHIAVE_SIP).catch(() => undefined)
+      this.aggiorna({ registrazione: 'senza-sip', motivo: '', tentativo: 0, occupato: false, uscita: false })
+      return
+    }
+    const cambiato =
+      !this.conto ||
+      this.conto.ws_url !== conto.ws_url ||
+      this.conto.uri !== conto.uri ||
+      this.conto.username !== conto.username ||
+      this.conto.password !== conto.password
+    this.conto = conto
+    this.contoArrivato()
+    this.aggiorna({ uscita: conto.outbound })
+    if (salva) {
+      await SecureStore.setItemAsync(CHIAVE_SIP, JSON.stringify(conto)).catch(() => undefined)
+    }
+    if (cambiato && !this.corrente) {
+      this.staccaSip()
+    }
+    if (this.inPrimoPiano() || this.corrente || this.daAnnunciare.size) {
+      this.accendiSip()
+    } else if (!this.motore) {
+      this.aggiorna({ registrazione: 'pronto', motivo: '', tentativo: 0, occupato: false })
+    }
+  }
+
+  /** Il motore SIP, creato se serve, e la registrazione avviata. */
+  private accendiSip(): MotoreSip | null {
+    if (!this.conto) {
+      return null
+    }
+    const ricevi = this.stato.disponibile
+    if (this.motore && this.motore.ricevi !== ricevi && !this.corrente) {
+      this.staccaSip()
+    }
+    if (!this.motore) {
+      const motore: MotoreSip = new MotoreSip(this.conto, this.dispositivo, ricevi, {
+        registrato: () => {
+          if (this.motore !== motore) {
+            return
+          }
+          this.aggiorna({ registrazione: 'pronto', motivo: '', tentativo: 0, occupato: false })
+          this.annunciaPronti()
+        },
+        nonRegistrato: (motivo) => {
+          if (this.motore === motore && motivo) {
+            this.aggiorna({ registrazione: 'guasto', motivo, tentativo: 0 })
+          }
+        },
+        invito: (inv) => {
+          if (this.motore === motore) {
+            void this.suInvito(inv)
+          }
+        },
+      })
+      this.motore = motore
+    }
+    this.motore.avvia()
+    return this.motore
+  }
+
+  private staccaSip() {
+    this.motore?.ferma()
+    this.motore = null
+  }
+
+  /** In secondo piano senza chiamate ci si stacca: le chiamate svegliano il telefono con la notifica. */
+  private staccaSeLibero() {
+    if (!this.corrente && !this.daAnnunciare.size && this.motore) {
+      this.staccaSip()
+    }
+  }
+
+  /** Il token delle notifiche di chiamata va a Odoo, a ogni avvio e quando cambia. */
+  private async registraDispositivo(nuovoVoip?: string) {
+    if (!this.sessione || !this.conto || !this.stato.disponibile) {
+      return
+    }
+    try {
+      const token =
+        Platform.OS === 'ios' ? { voip: nuovoVoip ?? nativo.tokenVoip() ?? '' } : { expo: (await tokenExpo(this.inPrimoPiano())) || '' }
+      const valore = token.voip || token.expo || ''
+      if (!valore || valore === this.tokenInviato) {
+        return
       }
-    }, BATTITO_MS)
-  }
-
-  private fermaBattito() {
-    if (this.battito) {
-      clearInterval(this.battito)
-      this.battito = null
+      await api.registraTelefonoChiamate(this.sessione.server, this.dispositivo, token)
+      this.tokenInviato = valore
+    } catch (e) {
+      segnalaErrore(e, 'registrazione telefono per le chiamate')
     }
   }
 
   async impostaDisponibile(disponibile: boolean) {
     this.aggiorna({ disponibile })
+    await SecureStore.setItemAsync(CHIAVE_DISPONIBILE, disponibile ? '1' : '0').catch(() => undefined)
     if (!this.sessione) {
       return
     }
-    await api.disponibilita(this.sessione.server, this.dispositivo, disponibile, etichetta())
+    this.tokenInviato = ''
+    if (!this.corrente) {
+      // Da qui in poi si riceve (o no): la registrazione su Asterisk si rifa'.
+      this.staccaSip()
+      if (this.inPrimoPiano()) {
+        this.accendiSip()
+      }
+    }
+    if (disponibile) {
+      await this.registraDispositivo()
+    } else {
+      await api.togliTelefonoChiamate(this.sessione.server, this.dispositivo)
+    }
   }
 
   /** Esce: il telefono smette subito di squillare. */
   async ferma() {
     this.generazione += 1
-    if (this.rinnovo) {
-      clearTimeout(this.rinnovo)
-      this.rinnovo = null
+    const c = this.corrente
+    if (c) {
+      this.terminaSip(c)
+      this.chiudiCorrente(c, null)
     }
-    this.fermaBattito()
+    this.staccaSip()
     if (this.sessione) {
       try {
-        await api.disponibilita(this.sessione.server, this.dispositivo, false, etichetta())
-        const token = await api.chiediToken(this.sessione.server, this.dispositivo)
-        await this.voice.unregister(token.token)
+        await api.togliTelefonoChiamate(this.sessione.server, this.dispositivo)
       } catch (e) {
         segnalaErrore(e, 'uscita')
       }
     }
+    await SecureStore.deleteItemAsync(CHIAVE_SIP).catch(() => undefined)
     this.sessione = null
-    this.aggiorna({ ...STATO_INIZIALE, lineaCellulare: this.stato.lineaCellulare })
+    this.conto = null
+    this.nuovaAttesaConto()
+    this.avvio = null
+    this.tokenInviato = ''
+    this.daAnnunciare.clear()
+    this.aggiorna({ ...STATO_INIZIALE, lineaCellulare: this.stato.lineaCellulare, disponibile: this.stato.disponibile })
   }
 
   // ------------------------------------------------------------------
   // Chiamate in arrivo
   // ------------------------------------------------------------------
-  private suInvito(invito: CallInvite) {
-    const param = invito.getCustomParameters() as Record<string, string>
-    this.invito = invito
+  /**
+   * Notifica di chiamata. iPhone: dal codice nativo (con la UUID gia' mostrata da
+   * CallKit). Android: dal task delle notifiche (compitoChiamata.ts), anche ad app chiusa.
+   */
+  async suNotifica(d: DatiNotifica, uuidMostrata?: string) {
+    const callId = d.call_id ? String(d.call_id) : ''
+    if (!callId) {
+      return
+    }
+    if (d.type === 'voipai_cancel') {
+      const uuid = uuidMostrata || (await sistema.uuidChiamata(callId))
+      this.suAnnullata(uuid, callId)
+      return
+    }
+    if (d.type !== 'voipai_call' || scaduta(d) || this.chiuse.has(callId)) {
+      return
+    }
+    const uuid = uuidMostrata || (await sistema.uuidChiamata(callId))
+    const c = this.corrente
+    if (c && c.callId === callId) {
+      // Notifica e INVITE della stessa chiamata: e' gia' qui.
+      return
+    }
+    if (c) {
+      // Gia' al telefono: la seconda chiamata va ai colleghi. Su iPhone CallKit l'ha mostrata: si toglie.
+      if (Platform.OS === 'ios') {
+        sistema.chiusa(uuid, sistema.FINE.fallita)
+      }
+      return
+    }
+    const nuova = this.nuovaEntrante(uuid, callId, String(d.caller || ''), String(d.caller_name || ''))
+    if (Platform.OS === 'android') {
+      await sistema.preparaSistema()
+      sistema.mostraInArrivo(uuid, String(d.caller || ''), String(d.caller_name || ''))
+    }
+    // Registrarsi e dire «pronto»: Asterisk aspetta il telefono per mandare l'INVITE.
+    this.daAnnunciare.add(callId)
+    const motore = this.accendiSip()
+    if (!motore && this.sessione) {
+      // Account non ancora letto (avvio dalla notifica): arriva con collega().
+      await this.attendiConto(ATTESA_REGISTRAZIONE_MS)
+      this.accendiSip()
+    }
+    const pronto = await this.motore?.pronto(ATTESA_REGISTRAZIONE_MS)
+    if (pronto) {
+      this.annunciaPronti()
+    } else if (this.corrente === nuova && !nuova.sessione) {
+      segnalaErrore(new Error('registrazione SIP dopo la notifica non riuscita'), 'chiamata in arrivo')
+    }
+  }
+
+  /** «Pronto» a Odoo per le chiamate notificate: anche se si era gia' registrati. */
+  private annunciaPronti() {
+    const server = this.sessione?.server
+    if (!server) {
+      return
+    }
+    for (const callId of this.daAnnunciare) {
+      this.daAnnunciare.delete(callId)
+      if (this.corrente?.callId === callId && !this.corrente.sessione) {
+        api.prontoPerChiamata(server, callId).catch((e) => segnalaErrore(e, 'call_ready'))
+      }
+    }
+  }
+
+  private nuovaEntrante(uuid: string, callId: string | null, numero: string, nome: string): Corrente {
+    const c: Corrente = {
+      uuid,
+      callId,
+      direzione: 'entrata',
+      sessione: null,
+      risposta: false,
+      chiusa: false,
+      attesaInvito: null,
+      controlloSquillo: null,
+    }
+    this.corrente = c
     this.aggiorna({
       chiamata: {
         direzione: 'entrata',
-        numero: param.caller || invito.getFrom() || '',
-        nome: param.caller_name || '',
-        logId: param.log_id || null,
-        interna: param.internal === '1',
-        sid: invito.getCallSid(),
+        numero,
+        nome,
+        logId: callId,
+        uuid,
         fase: 'in-arrivo',
         inizio: null,
         muto: false,
@@ -416,96 +633,239 @@ export class Telefono {
         avvisi: [],
       },
     })
-    invito.on(CallInvite.Event.Accepted, (call: Call) => {
-      this.invito = null
-      this.fermaControlloSquillo()
-      this.aggiornaChiamata({ fase: 'connessa', inizio: Date.now() })
-      this.agganciaCall(call)
-      const logId = this.stato.chiamata?.logId
-      if (this.sessione && logId) {
-        api.risposto(this.sessione.server, logId).catch((e) => segnalaErrore(e, 'risposto'))
-      }
-    })
-    const chiudi = () => {
-      if (this.invito !== invito) {
-        return
-      }
-      this.invito = null
-      this.fermaControlloSquillo()
-      this.aggiornaChiamata(null)
+    if (callId) {
+      c.attesaInvito = setTimeout(() => {
+        if (this.corrente === c && !c.sessione) {
+          // Nessun INVITE: Asterisk ha dato la chiamata a un altro o chi chiamava ha chiuso.
+          this.chiudiCorrente(c, c.risposta ? sistema.FINE.fallita : sistema.FINE.senzaRisposta, c.risposta ? motivoSip('Request Timeout') : undefined)
+        }
+      }, ATTESA_INVITO_MS)
+      this.avviaControlloSquillo(c)
     }
-    invito.on(CallInvite.Event.Rejected, chiudi)
-    invito.on(CallInvite.Event.Cancelled, chiudi)
-    this.avviaControlloSquillo(invito, param.log_id || null)
+    if (this.risposteInAnticipo.delete(uuid)) {
+      this.suRisposta(uuid)
+    }
+    return c
+  }
+
+  private async suInvito(inv: InvitoSip) {
+    const callId = inv.logId
+    const c = this.corrente
+    if (callId && this.chiuse.has(callId)) {
+      // Rifiutata o annullata prima che l'INVITE arrivasse.
+      inv.sessione.terminate({ status_code: 486 })
+      return
+    }
+    if (c && callId && c.callId === callId && !c.sessione) {
+      c.sessione = inv.sessione
+      if (c.attesaInvito) {
+        clearTimeout(c.attesaInvito)
+        c.attesaInvito = null
+      }
+      this.aggancia(c, inv.sessione)
+      if (!this.stato.chiamata?.numero && inv.numero) {
+        this.aggiornaChiamata({ numero: inv.numero, nome: this.stato.chiamata?.nome || inv.nome })
+      }
+      if (c.risposta) {
+        this.rispondiSip(c)
+      }
+      return
+    }
+    if (c) {
+      // Gia' al telefono.
+      inv.sessione.terminate({ status_code: 486 })
+      return
+    }
+    // Arrivata senza notifica (app aperta e gia' registrata).
+    const uuid = callId ? await sistema.uuidChiamata(callId) : sistema.uuidNuova()
+    if (this.corrente) {
+      inv.sessione.terminate({ status_code: 486 })
+      return
+    }
+    const nuova = this.nuovaEntrante(uuid, callId, inv.numero, inv.nome)
+    nuova.sessione = inv.sessione
+    if (nuova.attesaInvito) {
+      clearTimeout(nuova.attesaInvito)
+      nuova.attesaInvito = null
+    }
+    this.aggancia(nuova, inv.sessione)
+    await sistema.preparaSistema()
+    sistema.mostraInArrivo(uuid, inv.numero, inv.nome)
   }
 
   /**
-   * Spegne lo squillo se un collega ha gia' risposto.
-   *
-   * Il 30.11.2026 il telefono di Rita ha continuato a suonare per una chiamata
-   * gia' presa da un altro e passata a Giacomo: l'annullamento di Twilio non
-   * era arrivato (su iPhone puo' arrivare prima dell'invito, o perdersi).
-   * Odoo invece sa chi ha risposto. Solo per le chiamate al centralino: i
-   * trasferimenti e le chiamate tra interni non hanno registro da chiedere.
+   * Spegne lo squillo se un collega ha gia' risposto. L'annullamento (notifica
+   * voipai_cancel o CANCEL SIP) puo' perdersi; Odoo invece sa chi ha risposto.
    */
-  private avviaControlloSquillo(invito: CallInvite, logId: string | null) {
-    this.fermaControlloSquillo()
-    if (!logId) {
-      return
-    }
+  private avviaControlloSquillo(c: Corrente) {
     const controlla = async () => {
       const server = this.sessione?.server
-      if (!server || this.invito !== invito) {
-        this.fermaControlloSquillo()
+      if (!server || !c.callId || this.corrente !== c || c.risposta) {
+        this.fermaTimer(c)
         return
       }
-      const ancora = await api.squillaAncora(server, logId)
+      const ancora = await api.squillaAncora(server, c.callId)
       // La risposta puo' arrivare dopo che l'utente ha gia' risposto.
-      if (ancora || this.invito !== invito) {
+      if (ancora || this.corrente !== c || c.risposta) {
         return
       }
-      this.fermaControlloSquillo()
-      this.invito = null
-      this.aggiornaChiamata(null)
-      // Chiude la schermata di CallKit; per Twilio la chiamata e' gia' finita.
-      invito.reject().catch(() => undefined)
+      this.rifiutaSip(c, 487)
+      this.chiudiCorrente(c, sistema.FINE.rispostoAltrove)
     }
-    void controlla()
-    this.controlloSquillo = setInterval(() => void controlla(), CONTROLLO_SQUILLO_MS)
+    c.controlloSquillo = setInterval(() => void controlla(), CONTROLLO_SQUILLO_MS)
   }
 
-  private fermaControlloSquillo() {
-    if (this.controlloSquillo) {
-      clearInterval(this.controlloSquillo)
-      this.controlloSquillo = null
+  private fermaTimer(c: Corrente) {
+    if (c.controlloSquillo) {
+      clearInterval(c.controlloSquillo)
+      c.controlloSquillo = null
+    }
+    if (c.attesaInvito) {
+      clearTimeout(c.attesaInvito)
+      c.attesaInvito = null
     }
   }
 
-  async rispondi() {
-    await this.invito?.accept()
+  /** Annullata dal centralino (notifica voipai_cancel o annullamento nativo su iPhone). */
+  private suAnnullata(uuid: string, callId: string | null) {
+    const c = this.corrente
+    if (callId) {
+      this.chiuse.add(callId)
+    }
+    if (!c || c.uuid !== uuid) {
+      return
+    }
+    if (c.risposta) {
+      // Ha gia' risposto su questo telefono: l'annullamento e' per gli altri.
+      return
+    }
+    if (c.callId) {
+      this.chiuse.add(c.callId)
+    }
+    this.rifiutaSip(c, 487)
+    this.chiudiCorrente(c, sistema.FINE.rispostoAltrove)
   }
 
-  async rifiuta() {
-    await this.invito?.reject()
+  /** L'utente ha risposto (CallKit, notifica Android, tasto dell'app). */
+  private suRisposta(uuid: string) {
+    const c = this.corrente
+    if (!c || c.uuid !== uuid) {
+      this.risposteInAnticipo.add(uuid)
+      return
+    }
+    if (c.risposta || c.direzione !== 'entrata') {
+      return
+    }
+    c.risposta = true
+    this.fermaTimer(c)
+    if (!c.sessione && c.callId) {
+      // L'INVITE non e' ancora arrivato: si risponde appena arriva.
+      c.attesaInvito = setTimeout(() => {
+        if (this.corrente === c && !c.sessione) {
+          this.chiudiCorrente(c, sistema.FINE.fallita, motivoSip('Request Timeout'))
+        }
+      }, ATTESA_INVITO_MS)
+    }
+    if (Platform.OS === 'android') {
+      nativo.togliChiamataInArrivo()
+      nativo.sopraBlocco(true)
+    }
+    this.aggiornaChiamata({ fase: 'collegamento' })
+    if (c.sessione) {
+      this.rispondiSip(c)
+    }
+  }
+
+  private rispondiSip(c: Corrente) {
+    if (!c.sessione || !this.motore || c.sessione.isEnded() || c.sessione.isEstablished()) {
+      return
+    }
+    try {
+      this.motore.rispondi(c.sessione)
+    } catch (e) {
+      segnalaErrore(e, 'risposta SIP')
+      this.terminaSip(c)
+      this.chiudiCorrente(c, sistema.FINE.fallita, motivoSip(undefined))
+    }
+  }
+
+  /** Tasto «Rispondi» dell'app (o della notifica Android, che apre l'app). */
+  rispondi(uuid?: string) {
+    const c = this.corrente
+    if (!c || (uuid && c.uuid !== uuid)) {
+      return
+    }
+    sistema.rispondi(c.uuid)
+    this.suRisposta(c.uuid)
+  }
+
+  /** Tasto «Rifiuta» dell'app. */
+  rifiuta() {
+    const c = this.corrente
+    if (!c) {
+      return
+    }
+    sistema.chiudi(c.uuid)
+    this.suChiusuraUtente(c.uuid)
+  }
+
+  /** L'utente ha chiuso o rifiutato la chiamata dal sistema o dall'app. */
+  private suChiusuraUtente(uuid: string) {
+    const c = this.corrente
+    if (!c || c.uuid !== uuid) {
+      return
+    }
+    if (c.direzione === 'entrata' && !c.risposta) {
+      if (c.callId) {
+        this.chiuse.add(c.callId)
+      }
+      this.rifiutaSip(c, 603)
+    } else {
+      this.terminaSip(c)
+    }
+    this.chiudiCorrente(c, null)
   }
 
   // ------------------------------------------------------------------
   // Chiamate in uscita
   // ------------------------------------------------------------------
-  async chiama(numero: string, nome = '') {
-    if (!this.sessione || this.stato.chiamata) {
+  /** `res`: la scheda di Odoo da cui parte la chiamata, per il registro. */
+  async chiama(numero: string, nome = '', res?: { model: string; id: number }) {
+    if (!this.sessione || this.corrente) {
       return
     }
     const pulito = numero.replace(/[^\d+*#]/g, '')
     if (!pulito) {
       return
     }
+    if (this.stato.registrazione === 'senza-sip') {
+      throw new Error(t('telefono.senzaSip'))
+    }
+    if (this.conto && !this.conto.outbound) {
+      throw new Error(t('telefono.senzaUscita'))
+    }
+    if (eInterno(pulito)) {
+      throw new Error(t('telefono.interniNo'))
+    }
+    const uuid = sistema.uuidNuova()
+    const c: Corrente = {
+      uuid,
+      callId: null,
+      direzione: 'uscita',
+      sessione: null,
+      risposta: true,
+      chiusa: false,
+      attesaInvito: null,
+      controlloSquillo: null,
+    }
+    this.corrente = c
     this.aggiorna({
       chiamata: {
         direzione: 'uscita',
         numero: pulito,
         nome,
         logId: null,
+        uuid,
         fase: 'composizione',
         inizio: null,
         muto: false,
@@ -514,16 +874,26 @@ export class Telefono {
       },
     })
     try {
-      const token = await api.chiediToken(this.sessione.server, this.dispositivo)
-      const call = await this.voice.connect(token.token, {
-        params: { To: pulito },
-        contactHandle: nome || pulito,
-      })
-      this.agganciaCall(call)
+      await sistema.preparaSistema()
+      sistema.avviaInUscita(uuid, pulito, nome)
+      if (Platform.OS === 'android') {
+        nativo.sopraBlocco(true)
+      }
+      await this.attendiConto(ATTESA_REGISTRAZIONE_MS)
+      const motore = this.accendiSip()
+      if (!motore || !(await motore.pronto(ATTESA_REGISTRAZIONE_MS))) {
+        throw new Error(this.stato.motivo || t('telefono.sip.nonCollegato'))
+      }
+      if (this.corrente !== c) {
+        return
+      }
+      c.sessione = motore.chiama(pulito, res)
+      this.aggancia(c, c.sessione)
     } catch (e) {
       segnalaErrore(e, 'chiamata in uscita')
-      this.aggiornaChiamata({ fase: 'finita' })
-      setTimeout(() => this.aggiornaChiamata(null), 1500)
+      if (this.corrente === c) {
+        this.chiudiCorrente(c, sistema.FINE.fallita, e instanceof Error ? e.message : String(e))
+      }
       throw e
     }
   }
@@ -531,170 +901,212 @@ export class Telefono {
   // ------------------------------------------------------------------
   // Chiamata in corso
   // ------------------------------------------------------------------
-  private agganciaCall(call: Call) {
-    this.call = call
-    this.iniziaMisura(call)
-    call.on(Call.Event.QualityWarningsChanged, (attuali: Call.QualityWarning[]) => {
-      for (const a of attuali) {
-        this.misura.avvisi.add(a)
+  private aggancia(c: Corrente, sessione: SessioneSip) {
+    sessione.on('progress', () => {
+      if (this.corrente === c && c.direzione === 'uscita') {
+        this.aggiornaChiamata({ fase: 'squillo' })
       }
-      this.aggiornaChiamata({ avvisi: [...attuali] })
     })
-    call.on(Call.Event.Ringing, () => this.aggiornaChiamata({ fase: 'squillo', sid: call.getSid() }))
-    call.on(Call.Event.Connected, () =>
-      this.aggiornaChiamata({ fase: 'connessa', inizio: this.stato.chiamata?.inizio || Date.now(), sid: call.getSid() }),
-    )
-    call.on(Call.Event.Reconnecting, () => this.aggiornaChiamata({ fase: 'riconnessione' }))
-    call.on(Call.Event.Reconnected, () => this.aggiornaChiamata({ fase: 'connessa' }))
-    const fine = () => void this.chiusa(call)
-    call.on(Call.Event.Disconnected, fine)
-    call.on(Call.Event.ConnectFailure, fine)
-  }
-
-  private async chiusa(call: Call) {
-    if (this.call !== call) {
-      return
-    }
-    this.call = null
-    const qualita = this.fineMisura()
-    const chiamata = this.stato.chiamata
-    this.aggiornaChiamata({ fase: 'finita', avvisi: [] })
-    // Una chiamata ricevuta da un collega non ha un registro suo: la riga e' di chi chiama.
-    if (this.sessione && chiamata && !(chiamata.interna && chiamata.direzione === 'entrata')) {
-      const durata = chiamata.inizio ? Math.round((Date.now() - chiamata.inizio) / 1000) : 0
-      // Solo Odoo puo' scrivere la nota sul contatto e chiudere il log: il
-      // telefono e' l'unico a sapere quando l'operatore ha riagganciato.
-      api
-        .chiamataFinita(this.sessione.server, {
-          call_sid: chiamata.sid || call.getSid(),
-          log_id: chiamata.logId,
-          duration: durata,
-          quality: qualita,
-        })
-        .catch((e) => segnalaErrore(e, 'fine chiamata'))
-    }
-    setTimeout(() => {
-      this.aggiornaChiamata(null)
-      // Durante la chiamata la registrazione non si tocca: si rifa' adesso.
-      void this.registra('fine chiamata')
-    }, 1500)
-  }
-
-  // ------------------------------------------------------------------
-  // Qualita' dell'audio
-  // ------------------------------------------------------------------
-  private misura = {
-    timer: null as ReturnType<typeof setInterval> | null,
-    avvisi: new Set<string>(),
-    mos: [] as number[],
-    codec: '',
-    perditaUscita: null as number | null,
-    perditaEntrata: null as number | null,
-    jitter: null as number | null,
-    rtt: null as number | null,
-  }
-
-  private iniziaMisura(call: Call) {
-    this.fineMisura()
-    this.misura = { timer: null, avvisi: new Set(), mos: [], codec: '', perditaUscita: null, perditaEntrata: null, jitter: null, rtt: null }
-    const m = this.misura
-    const max = (a: number | null, b: number | undefined) => (typeof b === 'number' && isFinite(b) ? Math.max(a ?? b, b) : a)
-    const percento = (persi: number, arrivati: number) => (persi + arrivati > 0 ? Math.round((persi / (persi + arrivati)) * 1000) / 10 : null)
-    m.timer = setInterval(() => {
-      if (this.call !== call || this.stato.chiamata?.fase !== 'connessa') {
+    sessione.on('confirmed', () => {
+      if (this.corrente !== c) {
         return
       }
-      call
-        .getStats()
-        .then((r) => {
-          const loc = r.localAudioTrackStats?.[0]
-          const rem = r.remoteAudioTrackStats?.[0]
-          if (loc) {
-            m.codec = loc.codec || m.codec
-            // I contatori sono cumulativi: l'ultimo campione vale per tutta la chiamata.
-            m.perditaUscita = percento(loc.packetsLost || 0, loc.packetsSent || 0)
-            m.jitter = max(m.jitter, loc.jitter)
-            m.rtt = max(m.rtt, loc.roundTripTime)
-          }
-          if (rem) {
-            m.perditaEntrata = percento(rem.packetsLost || 0, rem.packetsReceived || 0)
-            m.jitter = max(m.jitter, rem.jitter)
-            if (typeof rem.mos === 'number' && rem.mos > 0) {
-              m.mos.push(rem.mos)
-            }
-          }
-        })
-        .catch(() => undefined)
-    }, MISURA_MS)
+      this.fermaTimer(c)
+      this.aggiornaChiamata({ fase: 'connessa', inizio: this.stato.chiamata?.inizio || Date.now() })
+      sistema.collegata(c.uuid, c.direzione === 'uscita')
+      if (Platform.OS === 'android') {
+        // Il microfono resta acceso anche con lo schermo spento.
+        nativo.microfonoInChiamata()
+      }
+      void this.leggiAudio()
+      if (c.direzione === 'entrata' && c.callId && this.sessione) {
+        api.risposto(this.sessione.server, c.callId).catch((e) => segnalaErrore(e, 'risposto'))
+      }
+      const pc = sessione.connection
+      pc?.addEventListener?.('iceconnectionstatechange', () => {
+        if (this.corrente !== c) {
+          return
+        }
+        const s = pc.iceConnectionState
+        if (s === 'disconnected') {
+          this.aggiornaChiamata({ fase: 'riconnessione', avvisi: ['rete'] })
+        } else if (s === 'connected' || s === 'completed') {
+          this.aggiornaChiamata({ fase: 'connessa', avvisi: [] })
+        }
+      })
+    })
+    sessione.on('ended', () => this.suFineSip(c, null))
+    sessione.on('failed', (e) => this.suFineSip(c, e.cause || null))
   }
 
-  private fineMisura(): Qualita | null {
-    const m = this.misura
-    if (m.timer) {
-      clearInterval(m.timer)
-      m.timer = null
+  private suFineSip(c: Corrente, causa: string | null) {
+    if (this.corrente !== c) {
+      return
     }
-    if (!m.mos.length && !m.codec && !m.avvisi.size) {
-      return null
+    const entrata = c.direzione === 'entrata'
+    // Chiamata in arrivo chiusa prima di rispondere: chi chiamava ha riattaccato
+    // o ha risposto un collega. Nessun errore da mostrare.
+    if (entrata && !c.risposta) {
+      if (c.callId) {
+        this.chiuse.add(c.callId)
+      }
+      this.chiudiCorrente(c, causa === 'Canceled' ? sistema.FINE.chiusaDallAltro : sistema.FINE.rispostoAltrove)
+      return
     }
-    const arrotonda = (n: number) => Math.round(n * 100) / 100
-    return {
-      platform: Platform.OS,
-      codec: m.codec,
-      samples: m.mos.length,
-      warnings: [...m.avvisi],
-      mos_min: m.mos.length ? arrotonda(Math.min(...m.mos)) : null,
-      mos_avg: m.mos.length ? arrotonda(m.mos.reduce((a, b) => a + b, 0) / m.mos.length) : null,
-      uplink_loss_pct: m.perditaUscita,
-      downlink_loss_pct: m.perditaEntrata,
-      jitter_max_ms: m.jitter,
-      rtt_max_ms: m.rtt,
+    const normale = !causa || causa === 'Terminated' || causa === 'BYE' || causa === 'Canceled'
+    this.chiudiCorrente(c, normale ? sistema.FINE.chiusaDallAltro : sistema.FINE.fallita, normale ? undefined : motivoSip(causa))
+  }
+
+  /**
+   * Fine della chiamata qui: timer, sistema, schermata. `motivoSistema` null:
+   * la chiusura viene gia' dal sistema (o da un tasto che l'ha gia' detto).
+   */
+  private chiudiCorrente(c: Corrente, motivoSistema: number | null, errore?: string) {
+    if (c.chiusa) {
+      return
+    }
+    c.chiusa = true
+    this.fermaTimer(c)
+    if (this.corrente === c) {
+      this.corrente = null
+    }
+    if (motivoSistema !== null) {
+      sistema.chiusa(c.uuid, motivoSistema)
+    }
+    if (Platform.OS === 'android') {
+      nativo.togliChiamataInArrivo()
+      nativo.sopraBlocco(false)
+    }
+    const daMostrare = this.stato.chiamata?.uuid === c.uuid && (c.risposta || c.direzione === 'uscita')
+    if (daMostrare) {
+      this.aggiornaChiamata({ fase: 'finita', avvisi: [], errore })
+      setTimeout(() => {
+        if (this.stato.chiamata?.uuid === c.uuid) {
+          this.aggiornaChiamata(null)
+        }
+        if (!this.inPrimoPiano()) {
+          this.staccaSeLibero()
+        }
+      }, errore ? MOSTRA_FINE_MS * 2 : MOSTRA_FINE_MS)
+    } else {
+      if (this.stato.chiamata?.uuid === c.uuid) {
+        this.aggiornaChiamata(null)
+      }
+      if (!this.inPrimoPiano()) {
+        this.staccaSeLibero()
+      }
+    }
+  }
+
+  private rifiutaSip(c: Corrente, codice: number) {
+    const s = c.sessione
+    if (s && !s.isEnded()) {
+      try {
+        s.terminate({ status_code: codice })
+      } catch {
+        // gia' chiusa
+      }
+    }
+  }
+
+  private terminaSip(c: Corrente) {
+    const s = c.sessione
+    if (s && !s.isEnded()) {
+      try {
+        s.terminate()
+      } catch {
+        // gia' chiusa
+      }
     }
   }
 
   async riaggancia() {
-    if (this.call) {
-      await this.call.disconnect()
-    } else if (this.invito) {
-      await this.invito.reject()
-    } else {
+    const c = this.corrente
+    if (!c) {
       this.aggiornaChiamata(null)
+      return
     }
+    if (c.direzione === 'entrata' && !c.risposta) {
+      this.rifiuta()
+      return
+    }
+    sistema.chiudi(c.uuid)
+    this.terminaSip(c)
+    this.chiudiCorrente(c, null)
+  }
+
+  private applicaMuto(uuid: string, si: boolean) {
+    const c = this.corrente
+    if (!c || c.uuid !== uuid || !c.sessione || this.stato.chiamata?.muto === si) {
+      return
+    }
+    if (si) {
+      c.sessione.mute({ audio: true })
+    } else {
+      c.sessione.unmute({ audio: true })
+    }
+    this.aggiornaChiamata({ muto: si })
+  }
+
+  private applicaAttesa(uuid: string, si: boolean) {
+    const c = this.corrente
+    if (!c || c.uuid !== uuid || !c.sessione || this.stato.chiamata?.attesa === si) {
+      return
+    }
+    if (si) {
+      c.sessione.hold()
+    } else {
+      c.sessione.unhold()
+    }
+    this.aggiornaChiamata({ attesa: si })
   }
 
   async muto() {
-    if (!this.call || !this.stato.chiamata) {
+    const c = this.corrente
+    if (!c || !this.stato.chiamata) {
       return
     }
-    const ora = await this.call.mute(!this.stato.chiamata.muto)
-    this.aggiornaChiamata({ muto: ora })
+    const si = !this.stato.chiamata.muto
+    this.applicaMuto(c.uuid, si)
+    sistema.muto(c.uuid, si)
   }
 
   async attesa() {
-    if (!this.call || !this.stato.chiamata) {
+    const c = this.corrente
+    if (!c || !this.stato.chiamata) {
       return
     }
-    const ora = await this.call.hold(!this.stato.chiamata.attesa)
-    this.aggiornaChiamata({ attesa: ora })
+    const si = !this.stato.chiamata.attesa
+    this.applicaAttesa(c.uuid, si)
+    sistema.attesa(c.uuid, si)
   }
 
   async toni(cifre: string) {
-    await this.call?.sendDigits(cifre)
-  }
-
-  async scegliAudio(dispositivo: AudioDevice) {
-    await dispositivo.select()
-    this.aggiorna({ audioScelto: dispositivo })
-  }
-
-  async trasferisci(collega: number): Promise<string> {
-    if (!this.sessione || !this.stato.chiamata) {
-      throw new Error(t('telefono.nessunaChiamata'))
+    const c = this.corrente
+    if (!c?.sessione || !this.motore || !c.sessione.isEstablished()) {
+      return
     }
-    return api.trasferisci(this.sessione.server, collega, {
-      log_id: this.stato.chiamata.logId,
-      call_sid: this.stato.chiamata.sid,
-    })
+    try {
+      this.motore.toni(c.sessione, cifre)
+    } catch (e) {
+      segnalaErrore(e, 'toni DTMF')
+    }
+  }
+
+  private async leggiAudio() {
+    if (!this.corrente) {
+      return
+    }
+    this.aggiorna({ audio: await sistema.usciteAudio() })
+  }
+
+  async scegliAudio(uscita: UscitaAudio) {
+    const c = this.corrente
+    if (!c) {
+      return
+    }
+    await sistema.scegliUscita(c.uuid, uscita)
+    await this.leggiAudio()
   }
 }
 

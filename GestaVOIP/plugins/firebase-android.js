@@ -1,6 +1,6 @@
 /**
  * Firebase solo per Android: le push FCM che fanno squillare l'app chiusa
- * (Twilio Voice) e i report dei crash (Crashlytics).
+ * (notifiche di chiamata di Odoo via Expo) e i report dei crash (Crashlytics).
  *
  * I plugin di @react-native-firebase configurano anche iOS e, senza
  * GoogleService-Info.plist, fanno fallire la build iOS: su iOS le chiamate in

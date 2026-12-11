@@ -33,6 +33,7 @@ import {
 } from '../ui/Aspetto'
 import { useDisponibili } from '../ui/disponibili'
 import { Pulsante } from '../ui/Pulsante'
+import { MarchioVoipTel } from '../ui/MarchioVoipTel'
 import { Testata } from '../ui/Testata'
 import { raggio, spazio, useColori, type Colori } from '../ui/tema'
 
@@ -424,6 +425,11 @@ export default function Impostazioni() {
           GestABLE {Application.nativeApplicationVersion || ''} ({Application.nativeBuildVersion || ''})
           {aggiornamento()}
         </Text>
+        {telefonoAttivo ? (
+          <View style={s.marchio}>
+            <MarchioVoipTel colore={c.testo3} altezza={18} />
+          </View>
+        ) : null}
       </ScrollView>
     </SafeAreaView>
   )
@@ -498,6 +504,7 @@ const s = StyleSheet.create({
   sep: { height: StyleSheet.hairlineWidth, marginLeft: spazio.l },
   sezione: { fontSize: 13, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.4, marginBottom: -spazio.s, marginLeft: spazio.xs },
   versione: { textAlign: 'center', fontSize: 12, marginTop: spazio.s },
+  marchio: { alignItems: 'center', marginTop: spazio.s },
   nota: { fontSize: 13, marginTop: -spazio.s, marginHorizontal: spazio.xs },
   colori: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: spazio.l, paddingHorizontal: spazio.m },
   colore: { alignItems: 'center', gap: 6, flex: 1 },

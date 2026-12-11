@@ -110,12 +110,25 @@ struct DatiAutoRecord: Record {
 
 /// Ponte JS <-> nativo di GestABLE: chiamate chieste da Siri e dai Recenti di iOS, CarPlay.
 public class GestableNativoModule: Module {
+  private var osservatori: [NSObjectProtocol] = []
+
   public func definition() -> ModuleDefinition {
     Name("GestableNativo")
 
-    Events("onChiama", "onSceltaAuto", "onConnessioneAuto", "onLettaAuto")
+    Events("onChiama", "onSceltaAuto", "onConnessioneAuto", "onLettaAuto", "onTokenVoip", "onChiamataChiusa")
 
     OnStartObserving {
+      // Notifiche VoIP (ChiamateVoip.swift, generato da plugins/chiamate-voip-ios.js).
+      let centro = NotificationCenter.default
+      self.osservatori.forEach { centro.removeObserver($0) }
+      self.osservatori = [
+        centro.addObserver(forName: Notification.Name("GestableTokenVoip"), object: nil, queue: .main) { [weak self] n in
+          self?.sendEvent("onTokenVoip", ["token": n.userInfo?["token"] as? String ?? ""])
+        },
+        centro.addObserver(forName: Notification.Name("GestableChiamataChiusa"), object: nil, queue: .main) { [weak self] n in
+          self?.sendEvent("onChiamataChiusa", ["uuid": n.userInfo?["uuid"] as? String ?? ""])
+        },
+      ]
       ChiamateEsterne.shared.avvisa = { [weak self] numero in
         self?.sendEvent("onChiama", ["numero": numero])
       }
@@ -131,10 +144,17 @@ public class GestableNativoModule: Module {
     }
 
     OnStopObserving {
+      self.osservatori.forEach { NotificationCenter.default.removeObserver($0) }
+      self.osservatori = []
       ChiamateEsterne.shared.avvisa = nil
       CarPlayPonte.shared.onScelta = nil
       CarPlayPonte.shared.onConnessione = nil
       CarPlayPonte.shared.onLetta = nil
+    }
+
+    /// Token PushKit (esadecimale) delle notifiche di chiamata, se iOS l'ha gia' dato.
+    Function("tokenVoip") { () -> String? in
+      return UserDefaults.standard.string(forKey: "gestable.voip.token")
     }
 
     /// Un numero chiesto da Siri o dai Recenti prima che JS fosse pronto (app chiusa).

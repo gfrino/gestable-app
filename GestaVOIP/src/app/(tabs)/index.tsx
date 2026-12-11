@@ -13,10 +13,11 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { t } from '../../i18n'
 import { cercaContatti, colleghi, type Collega, type Contatto } from '../../voip/api'
 import { conTelefono } from '../../odoo/sessione'
-import { useApp } from '../../voip/Contesto'
+import { useApp, useTelefono } from '../../voip/Contesto'
 import { telefono } from '../../voip/telefono'
 import { ROTTA, schedaAvvio, useAspetto, type Scheda } from '../../ui/Aspetto'
 import { useDisponibili } from '../../ui/disponibili'
+import { MarchioVoipTel } from '../../ui/MarchioVoipTel'
 import { PulsanteMenu } from '../../ui/MenuLaterale'
 import { StatoLinea } from '../../ui/StatoLinea'
 import { raggio, spazio, useColori } from '../../ui/tema'
@@ -66,6 +67,9 @@ export default function SchedaTastierino() {
 function Tastierino() {
   const c = useColori()
   const { sessione } = useApp()
+  const { registrazione, uscita, lineaCellulare } = useTelefono()
+  // Senza linea VoipTel GestABLE non chiama: lo si dice qui, dove si chiama.
+  const spiegazione = lineaCellulare ? '' : registrazione === 'senza-sip' ? t('telefono.senzaSip') : !uscita ? t('telefono.senzaUscita') : ''
   const [modo, setModo] = useState<'numero' | 'nome'>('numero')
   const [testo, setTesto] = useState('')
   const [nome, setNome] = useState('')
@@ -273,6 +277,11 @@ function Tastierino() {
             {scelto.number} · {scelto.label}
           </Text>
         ) : null}
+        {spiegazione && !scelto && !testo ? (
+          <Text style={[s.dettaglio, { color: c.ambra }]} numberOfLines={4}>
+            {spiegazione}
+          </Text>
+        ) : null}
       </View>
 
       {/* Al massimo due contatti, sopra i tasti: il tastierino resta sempre
@@ -335,6 +344,9 @@ function Tastierino() {
           ) : null}
         </View>
       </View>
+      <View style={s.marchio}>
+        <MarchioVoipTel colore={c.testo3} />
+      </View>
     </SafeAreaView>
   )
 }
@@ -364,6 +376,7 @@ const s = StyleSheet.create({
   tasto: { width: '30%', aspectRatio: 1.45, borderRadius: raggio.l, alignItems: 'center', justifyContent: 'center' },
   cifra: { fontSize: 30, fontWeight: '500' },
   lettere: { fontSize: 11, letterSpacing: 1.5, marginTop: -2 },
+  marchio: { alignItems: 'center', paddingBottom: spazio.s },
   azioni: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: spazio.l },
   lato: { width: 64, alignItems: 'center' },
   latoTasto: { alignItems: 'center', gap: 2 },
