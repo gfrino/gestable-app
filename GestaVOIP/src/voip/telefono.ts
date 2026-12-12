@@ -1000,6 +1000,7 @@ export class Telefono {
       this.fermaTimer(c)
       this.aggiornaChiamata({ fase: 'connessa', inizio: this.stato.chiamata?.inizio || Date.now() })
       sistema.collegata(c.uuid, c.direzione === 'uscita')
+      sistema.senzaAttesaDiSistema(c.uuid, this.stato.chiamata?.nome || '', this.stato.chiamata?.numero || '')
       if (Platform.OS === 'android') {
         // Il microfono resta acceso anche con lo schermo spento.
         nativo.microfonoInChiamata()
@@ -1168,10 +1169,12 @@ export class Telefono {
       return
     }
     segnalaErrore(new Error(si ? 'pausa non riuscita' : 'ripresa non riuscita'), 'attesa SIP')
-    // CallKit torna allo stato vero, cosi' il tasto si puo' ripremere.
+    // Il tasto torna allo stato vero, cosi' si puo' ripremere.
     const vero = sessione.isOnHold().local
     this.aggiornaChiamata({ attesa: vero })
-    sistema.attesa(c.uuid, vero)
+    if (Platform.OS !== 'ios') {
+      sistema.attesa(c.uuid, vero)
+    }
   }
 
   async muto() {
@@ -1191,7 +1194,10 @@ export class Telefono {
     }
     const si = !this.stato.chiamata.attesa
     this.applicaAttesa(c.uuid, si)
-    sistema.attesa(c.uuid, si)
+    // iPhone: non a CallKit, che spegnerebbe l'audio della chiamata (sistema.senzaAttesaDiSistema).
+    if (Platform.OS !== 'ios') {
+      sistema.attesa(c.uuid, si)
+    }
   }
 
   async toni(cifre: string) {

@@ -139,6 +139,18 @@ export function attesa(uuid: string, si: boolean) {
   RNCallKeep.setOnHold(uuid, si)
 }
 
+/**
+ * iPhone: la pausa e' solo dell'app (SIP), non di CallKit. Con la chiamata in pausa
+ * su CallKit iOS spegne l'audio della chiamata e alla ripresa WebRTC non lo riaccende:
+ * l'iPhone non mandava piu' voce (traccia di Asterisk del 12.12.2026, linea Twilio).
+ * Senza il tasto di pausa sulla schermata di iOS l'audio resta acceso per tutta la chiamata.
+ */
+export function senzaAttesaDiSistema(uuid: string, nome: string, numero: string) {
+  if (Platform.OS === 'ios') {
+    RNCallKeep.updateDisplay(uuid, nome || numero, numero, { ios: { supportsHolding: false } })
+  }
+}
+
 // ---------------------------------------------------------------- audio
 
 export type UscitaAudio = { nome: string; tipo: 'vivavoce' | 'telefono' | 'bluetooth' | 'cuffie'; scelta: boolean }
