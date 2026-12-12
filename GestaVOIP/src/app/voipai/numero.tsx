@@ -1,15 +1,18 @@
 /**
  * Un numero di VOIP AI, nuovo (senza «id») o da cambiare: etichetta, numero,
- * operatore (VoipTel con il suo trunk, o Twilio), numero principale, linea
- * diretta di un collaboratore, attivo, note. Le regole (un solo principale,
- * una linea diretta per collaboratore, numero unico) le controlla Odoo: il
- * suo messaggio arriva cosi' com'e'.
+ * numero principale, linea diretta di un collaboratore, attivo, note.
+ *
+ * Il numero non si scrive: si sceglie tra quelli dei trunk VoipTel e
+ * dell'account Twilio (available_numbers), e operatore e trunk li decide Odoo.
+ * Di un numero esistente numero, operatore e trunk si vedono soltanto. Le
+ * regole (un solo principale, una linea diretta per collaboratore, numero
+ * unico) le controlla Odoo: il suo messaggio arriva cosi' com'e'.
  */
 
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useEffect, useState } from 'react'
-import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { t } from '../../i18n'
 import {
@@ -17,15 +20,16 @@ import {
   creaNumero,
   eliminaNumero,
   leggiNumero,
+  numeriDisponibili,
   puoModificareNumeri,
   salvaNumero,
-  trunk as caricaTrunk,
   type ModificheNumero,
-  type Operatore as TipoOperatore,
+  type NumeroDisponibile,
   type Scelta,
 } from '../../odoo/voipai'
 import { chiamaNumero } from '../../ui/chiama'
 import { Caricamento } from '../../ui/Caricamento'
+import { Foglio } from '../../ui/Foglio'
 import { Pulsante } from '../../ui/Pulsante'
 import { SceltaElenco } from '../../ui/SceltaElenco'
 import { Testata } from '../../ui/Testata'
@@ -55,9 +59,15 @@ export default function SchermataNumero() {
   const [m, setM] = useState<ModificheNumero | null>(id ? null : VUOTO)
   const [nomi, setNomi] = useState<{ collaboratore: string; trunk: string }>({ collaboratore: '', trunk: '' })
   const [persone, setPersone] = useState<Scelta[]>([])
-  const [linee, setLinee] = useState<Scelta[]>([])
+  // Solo per un numero nuovo: null finche' l'elenco non e' arrivato.
+  const [disponibili, setDisponibili] = useState<NumeroDisponibile[] | null>(null)
+  const [erroreElenco, setErroreElenco] = useState('')
+  const [elencoAperto, setElencoAperto] = useState(false)
+  // L'etichetta proposta dalla scelta del numero: la si cambia con il numero
+  // finche' l'utente non la scrive lui.
+  const [proposta, setProposta] = useState('')
   const [puo, setPuo] = useState(!id)
-  const [scelta, setScelta] = useState<'collaboratore' | 'trunk' | null>(null)
+  const [sceltaPersona, setSceltaPersona] = useState(false)
   const [occupato, setOccupato] = useState(false)
   const [errore, setErrore] = useState('')
 
@@ -68,17 +78,15 @@ export default function SchermataNumero() {
     let vivo = true
     void (async () => {
       try {
-        const [n, p, l, scrive] = await Promise.all([
+        const [n, p, scrive] = await Promise.all([
           id ? leggiNumero(server, id) : Promise.resolve(null),
           caricaCollaboratori(server).catch(() => []),
-          caricaTrunk(server),
           puoModificareNumeri(server),
         ])
         if (!vivo) {
           return
         }
         setPersone(p)
-        setLinee(l)
         setPuo(scrive)
         if (n) {
           setM({
@@ -92,10 +100,6 @@ export default function SchermataNumero() {
             note: n.note,
           })
           setNomi({ collaboratore: n.collaboratore?.nome || '', trunk: n.trunk?.nome || '' })
-        } else if (!id && l.length === 1) {
-          // Con un solo trunk VoipTel lo si sceglie subito.
-          setM((x) => (x && !x.trunkId ? { ...x, trunkId: l[0].id } : x))
-          setNomi((x) => ({ ...x, trunk: l[0].nome }))
         }
       } catch (e) {
         if (vivo) {
@@ -107,6 +111,51 @@ export default function SchermataNumero() {
       vivo = false
     }
   }, [server, id])
+
+  useEffect(() => {
+    if (!server || id) {
+      return
+    }
+    let vivo = true
+    numeriDisponibili(server)
+      .then((d) => {
+        if (vivo) {
+          setDisponibili(d)
+        }
+      })
+      .catch((e: unknown) => {
+        if (vivo) {
+          setDisponibili([])
+          setErroreElenco(e instanceof Error ? e.message : String(e))
+        }
+      })
+    return () => {
+      vivo = false
+    }
+  }, [server, id])
+
+  function scegliNumero(d: NumeroDisponibile) {
+    setElencoAperto(false)
+    if (d.esistente && !d.inUso) {
+      // Gia' in VOIP AI ma archiviato: si apre quello, da riattivare.
+      router.replace({ pathname: '/voipai/numero', params: { id: String(d.esistente.id) } })
+      return
+    }
+    const etichetta = d.etichetta || d.numero
+    setM((x) =>
+      x
+        ? {
+            ...x,
+            numero: d.numero,
+            operatore: d.operatore,
+            trunkId: d.trunk?.id || null,
+            nome: !x.nome.trim() || x.nome === proposta ? etichetta : x.nome,
+          }
+        : x,
+    )
+    setProposta(etichetta)
+    setNomi((x) => ({ ...x, trunk: d.trunk?.nome || '' }))
+  }
 
   function cambia<K extends keyof ModificheNumero>(chiave: K, valore: ModificheNumero[K]) {
     setM((x) => (x ? { ...x, [chiave]: valore } : x))
@@ -157,7 +206,15 @@ export default function SchermataNumero() {
   }
 
   const nomeCollaboratore = m?.collaboratoreId ? persone.find((p) => p.id === m.collaboratoreId)?.nome || nomi.collaboratore : ''
-  const nomeTrunk = m?.trunkId ? linee.find((l) => l.id === m.trunkId)?.nome || nomi.trunk : ''
+  const liberi = disponibili ? disponibili.filter((d) => !d.inUso).length : 0
+  // Elenco vuoto o non arrivato: una riga che dice perche', niente campo libero.
+  const avvisoElenco = erroreElenco
+    ? t('voipai.numeri.erroreElenco', { errore: erroreElenco })
+    : disponibili && !disponibili.length
+      ? t('voipai.numeri.nessunDisponibile')
+      : disponibili && !liberi && !m?.numero
+        ? t('voipai.numeri.tuttiUsati')
+        : ''
 
   return (
     <SafeAreaView style={[s.pagina, { backgroundColor: c.sfondo }]} edges={['top', 'left', 'right']}>
@@ -195,17 +252,47 @@ export default function SchermataNumero() {
             ) : null}
 
             <Text style={[s.etichetta, { color: c.testo2 }]}>{t('voipai.numeri.numero')}</Text>
-            <TextInput
-              value={m.numero}
-              onChangeText={(v) => cambia('numero', v)}
-              placeholder={t('voipai.numeri.numeroEsempio')}
-              placeholderTextColor={c.testo3}
-              keyboardType="phone-pad"
-              editable={puo}
-              autoFocus={!id}
-              style={[s.input, s.grande, { color: c.testo, backgroundColor: c.superficie, borderColor: c.bordo }]}
-            />
-            <Text style={[s.aiuto, { color: c.testo3 }]}>{t('voipai.numeri.numeroAiuto')}</Text>
+            {id ? (
+              <View style={[s.input, s.fisso, { backgroundColor: c.superficie2, borderColor: c.bordo }]}>
+                <Text style={[s.grande, { color: c.testo }]} numberOfLines={1}>
+                  {m.numero}
+                </Text>
+                <Ionicons name="lock-closed" size={16} color={c.testo3} />
+              </View>
+            ) : (
+              <Pressable
+                onPress={() => setElencoAperto(true)}
+                disabled={!disponibili || !disponibili.length}
+                style={({ pressed }) => [
+                  s.input,
+                  s.fisso,
+                  { backgroundColor: c.superficie, borderColor: m.numero ? c.bordo : c.primario },
+                  pressed ? { opacity: 0.6 } : null,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={m.numero || t('voipai.numeri.scegli')}
+              >
+                {m.numero ? (
+                  <Text style={[s.grande, { color: c.testo }]} numberOfLines={1}>
+                    {m.numero}
+                  </Text>
+                ) : (
+                  <Text style={[s.scegli, { color: disponibili ? c.primario : c.testo3 }]} numberOfLines={1}>
+                    {t('voipai.numeri.scegli')}
+                  </Text>
+                )}
+                {!disponibili ? (
+                  <ActivityIndicator color={c.testo3} />
+                ) : disponibili.length ? (
+                  <Ionicons name="chevron-down" size={18} color={c.primario} />
+                ) : null}
+              </Pressable>
+            )}
+            {avvisoElenco && !id ? (
+              <Text style={[s.aiuto, { color: erroreElenco ? c.rosso : c.testo2 }]}>{avvisoElenco}</Text>
+            ) : (
+              <Text style={[s.aiuto, { color: c.testo3 }]}>{id ? t('voipai.numeri.numeroFisso') : t('voipai.numeri.scegliAiuto')}</Text>
+            )}
 
             <Text style={[s.etichetta, { color: c.testo2 }]}>{t('voipai.numeri.etichetta')}</Text>
             <TextInput
@@ -217,42 +304,23 @@ export default function SchermataNumero() {
               style={[s.input, { color: c.testo, backgroundColor: c.superficie, borderColor: c.bordo }]}
             />
 
-            <Gruppo titolo={t('voipai.numeri.operatore')}>
-              <View style={s.operatori}>
-                {(['voiptel', 'twilio'] as TipoOperatore[]).map((o) => {
-                  const attivo = m.operatore === o
-                  return (
-                    <Pressable
-                      key={o}
-                      disabled={!puo}
-                      onPress={() => cambia('operatore', o)}
-                      style={[s.operatore, { borderColor: attivo ? c.primario : c.bordo, backgroundColor: attivo ? c.primarioTenue : 'transparent' }]}
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected: attivo, disabled: !puo }}
-                    >
-                      <MarchioNumero operatore={o} altezza={20} />
-                      {attivo ? <Ionicons name="checkmark-circle" size={18} color={c.primario} style={s.spunta} /> : null}
-                    </Pressable>
-                  )
-                })}
-              </View>
-              {m.operatore === 'voiptel' ? (
-                <Riga
-                  etichetta={t('voipai.numeri.trunk')}
-                  valore={nomeTrunk}
-                  vuoto={t('voipai.numeri.nessunTrunk')}
-                  onPress={puo && linee.length ? () => setScelta('trunk') : undefined}
-                  ultima
-                />
-              ) : null}
-            </Gruppo>
+            {m.numero ? (
+              <Gruppo>
+                <Riga etichetta={t('voipai.numeri.operatore')} ultima={m.operatore !== 'voiptel'}>
+                  <MarchioNumero operatore={m.operatore} altezza={18} />
+                </Riga>
+                {m.operatore === 'voiptel' ? (
+                  <Riga etichetta={t('voipai.numeri.trunk')} valore={nomi.trunk} vuoto={t('voipai.numeri.nessunTrunk')} ultima />
+                ) : null}
+              </Gruppo>
+            ) : null}
 
             <Gruppo testo={m.collaboratoreId ? t('voipai.numeri.collaboratoreAiuto') : t('voipai.numeri.principaleAiuto')}>
               <Riga
                 etichetta={t('voipai.numeri.collaboratore')}
                 valore={nomeCollaboratore}
                 vuoto={t('voipai.numeri.nessuno')}
-                onPress={puo ? () => setScelta('collaboratore') : undefined}
+                onPress={puo ? () => setSceltaPersona(true) : undefined}
               />
               <RigaInterruttore
                 etichetta={t('voipai.numeri.principaleTesto')}
@@ -281,20 +349,59 @@ export default function SchermataNumero() {
       )}
 
       <SceltaElenco
-        aperto={scelta !== null}
-        titolo={scelta === 'trunk' ? t('voipai.numeri.trunk') : t('voipai.numeri.collaboratore')}
-        voci={scelta === 'trunk' ? linee : persone}
-        scelte={scelta === 'trunk' ? (m?.trunkId ? [m.trunkId] : []) : m?.collaboratoreId ? [m.collaboratoreId] : []}
-        vuota={scelta === 'trunk' ? t('voipai.numeri.nessunTrunk') : t('voipai.numeri.nessuno')}
-        chiudi={() => setScelta(null)}
-        scegli={(ids) => {
-          if (scelta === 'trunk') {
-            cambia('trunkId', ids[0] || null)
-          } else {
-            cambia('collaboratoreId', ids[0] || null)
-          }
-        }}
+        aperto={sceltaPersona}
+        titolo={t('voipai.numeri.collaboratore')}
+        voci={persone}
+        scelte={m?.collaboratoreId ? [m.collaboratoreId] : []}
+        vuota={t('voipai.numeri.nessuno')}
+        chiudi={() => setSceltaPersona(false)}
+        scegli={(ids) => cambia('collaboratoreId', ids[0] || null)}
       />
+
+      <Foglio aperto={elencoAperto} titolo={t('voipai.numeri.scegli')} chiudi={() => setElencoAperto(false)}>
+        <ScrollView contentContainerStyle={s.elenco}>
+          <Text style={[s.aiuto, { color: c.testo3 }]}>{t('voipai.numeri.scegliAiuto')}</Text>
+          <View style={[s.lista, { backgroundColor: c.superficie }]}>
+            {(disponibili || []).map((d, i, tutti) => {
+              const scelto = d.numero === m?.numero
+              const archiviato = !!d.esistente && !d.inUso
+              const dettaglio = d.inUso
+                ? t('voipai.numeri.inUso', { nome: d.esistente?.nome || '' })
+                : archiviato
+                  ? t('voipai.numeri.archiviato', { nome: d.esistente?.nome || '' })
+                  : d.operatore === 'voiptel'
+                    ? d.trunk?.nome || t('voipai.numeri.trunk')
+                    : d.etichetta || t('voipai.numeri.accountTwilio')
+              return (
+                <Pressable
+                  key={d.numero}
+                  disabled={d.inUso}
+                  onPress={() => scegliNumero(d)}
+                  style={({ pressed }) => [
+                    s.voce,
+                    i < tutti.length - 1 && { borderBottomColor: c.bordo, borderBottomWidth: StyleSheet.hairlineWidth },
+                    d.inUso ? { opacity: 0.45 } : null,
+                    pressed ? { opacity: 0.6 } : null,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: d.inUso, selected: scelto }}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={[s.voceNumero, { color: c.testo }]} numberOfLines={1}>
+                      {d.numero}
+                    </Text>
+                    <Text style={[s.voceDettaglio, { color: c.testo2 }]} numberOfLines={2}>
+                      {dettaglio}
+                    </Text>
+                  </View>
+                  <MarchioNumero operatore={d.operatore} altezza={16} />
+                  {scelto ? <Ionicons name="checkmark-circle" size={20} color={c.primario} /> : null}
+                </Pressable>
+              )
+            })}
+          </View>
+        </ScrollView>
+      </Foglio>
     </SafeAreaView>
   )
 }
@@ -311,7 +418,11 @@ const s = StyleSheet.create({
   input: { fontSize: 17, padding: spazio.m, borderRadius: raggio.m, borderWidth: StyleSheet.hairlineWidth },
   grande: { fontSize: 20, fontWeight: '700', fontVariant: ['tabular-nums'] },
   area: { minHeight: 90, textAlignVertical: 'top' },
-  operatori: { flexDirection: 'row', gap: spazio.s, paddingVertical: spazio.m },
-  operatore: { flex: 1, height: 52, borderRadius: raggio.m, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
-  spunta: { position: 'absolute', top: 4, right: 4 },
+  fisso: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spazio.m, minHeight: 56 },
+  scegli: { fontSize: 17, fontWeight: '600' },
+  elenco: { padding: spazio.l, gap: spazio.s },
+  lista: { borderRadius: raggio.m, overflow: 'hidden' },
+  voce: { flexDirection: 'row', alignItems: 'center', gap: spazio.m, paddingHorizontal: spazio.l, paddingVertical: spazio.m, minHeight: 60 },
+  voceNumero: { fontSize: 17, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  voceDettaglio: { fontSize: 13, marginTop: 2 },
 })

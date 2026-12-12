@@ -23,7 +23,6 @@ const NUMERI = 'ai.telemarketing.number'
 const REGISTRO = 'ai.telemarketing.call.log'
 const ORARI = 'ai.telemarketing.office.hour'
 const CHIUSURE = 'ai.telemarketing.closure'
-const TRUNK = 'ai.telemarketing.trunk'
 
 export function iconaVoipAi(server: string): string {
   return `${server}/ai_telemarketing_twilio/static/description/icon.png`
@@ -131,8 +130,41 @@ export async function creaNumero(server: string, m: ModificheNumero): Promise<Id
   return callKw<Id>(server, NUMERI, 'create', [valoriNumero(m)])
 }
 
+/** Il numero, l'operatore e il trunk di un numero esistente non si cambiano dall'app. */
 export async function salvaNumero(server: string, id: Id, m: ModificheNumero): Promise<void> {
-  await callKw(server, NUMERI, 'write', [[id], valoriNumero(m)])
+  const valori = valoriNumero(m)
+  delete valori.phone_number
+  delete valori.carrier
+  delete valori.trunk_id
+  await callKw(server, NUMERI, 'write', [[id], valori])
+}
+
+/** Un numero tra cui scegliere: dei trunk VoipTel o dell'account Twilio. */
+export type NumeroDisponibile = {
+  numero: string
+  operatore: Operatore
+  trunk: { id: number; nome: string } | null
+  /** Il nome che il numero ha su Twilio (vuoto per VoipTel). */
+  etichetta: string
+  /** Il numero e' gia' in VOIP AI: attivo («inUso») o archiviato. */
+  esistente: { id: number; nome: string } | null
+  inUso: boolean
+}
+
+/**
+ * I numeri dei trunk VoipTel e dell'account Twilio, i liberi per primi:
+ * operatore e trunk li decide Odoo. Serve il diritto di creare numeri.
+ */
+export async function numeriDisponibili(server: string): Promise<NumeroDisponibile[]> {
+  const r = await callKw<Valori[]>(server, NUMERI, 'available_numbers', [], {})
+  return (Array.isArray(r) ? r : []).map((x) => ({
+    numero: testo(x.phone_number),
+    operatore: x.carrier === 'voiptel' ? 'voiptel' : 'twilio',
+    trunk: typeof x.trunk_id === 'number' ? { id: x.trunk_id, nome: testo(x.trunk_name) } : null,
+    etichetta: testo(x.label),
+    esistente: typeof x.number_id === 'number' ? { id: x.number_id, nome: testo(x.number_name) } : null,
+    inUso: !!x.in_use,
+  }))
 }
 
 export async function eliminaNumero(server: string, id: Id): Promise<void> {
@@ -148,16 +180,6 @@ export async function collaboratori(server: string): Promise<Scelta[]> {
     order: 'name',
   })
   return r.map((x) => ({ id: x.id as number, nome: testo(x.name) }))
-}
-
-/** I trunk VoipTel (chi non e' amministratore li vede, ma non li modifica). */
-export async function trunk(server: string): Promise<Scelta[]> {
-  try {
-    const r = await callKw<Valori[]>(server, TRUNK, 'search_read', [[]], { fields: ['name', 'username'] })
-    return r.map((x) => ({ id: x.id as number, nome: testo(x.name) || testo(x.username) }))
-  } catch {
-    return []
-  }
 }
 
 // ---------------------------------------------------------------------------
