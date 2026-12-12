@@ -9,6 +9,7 @@ import { messaggioNonAutorizzato, messaggioNonVerificabile, verificaServer as au
 import { accedi, accediDallaPagina, confermaCodice, dimenticaContesto, ErroreOdoo, esci, infoServer, infoSessione, sessioneAutomatica, type InfoServer, type Utente } from '../odoo/client'
 import { dimenticaMenu } from '../odoo/capacita'
 import { conTelefono, dimenticaSessione, leggiSessione, salvaSessione, type Sessione } from '../odoo/sessione'
+import { chiamaNumero } from '../ui/chiama'
 import { segnalaErrore, utenteCrash } from '../ui/crash'
 import { telefono, type StatoTelefono } from './telefono'
 import { svuota as svuotaArchivio } from '../odoo/archivio'
@@ -69,6 +70,19 @@ export function ProviderApp({ children }: { children: ReactNode }) {
       vivo = false
     }
   }, [chiudiLocale])
+
+  // Senza VOIP AI Siri, Apple Intelligence e i Recenti del Telefono chiamano dalla SIM
+  // (e la chiamata finisce nei Recenti dell'app).
+  useEffect(() => {
+    if (!sessione || conTelefono(sessione)) {
+      return
+    }
+    const inAttesa = prendiNumeroInAttesa()
+    if (inAttesa) {
+      chiamaNumero(sessione, inAttesa)
+    }
+    return ascolta('onChiama', ({ numero }) => chiamaNumero(sessione, numero))
+  }, [sessione])
 
   // Il telefono si accende con la sessione e si spegne con lei.
   useEffect(() => {

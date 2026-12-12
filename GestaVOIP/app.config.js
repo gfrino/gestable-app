@@ -150,6 +150,8 @@ module.exports = {
       './plugins/ciclo-scene-ios',
       // Siri, Recenti di iOS e CarPlay (dopo ciclo-scene-ios, che riscrive il manifest delle scene).
       './plugins/carplay-siri',
+      // Siri, Apple Intelligence e Comandi rapidi: chiamate, agenda, contatti, Mappe, chat (iOS 18+).
+      './plugins/intenti-apple',
       // Chiamate SIP: PushKit e CallKit su iPhone (anche ad app chiusa), servizio di chiamata su Android.
       './plugins/chiamate-voip-ios',
       './plugins/chiamate-android',

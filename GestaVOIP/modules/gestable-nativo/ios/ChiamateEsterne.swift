@@ -10,7 +10,8 @@ public final class ChiamateEsterne {
   var inAttesa: String?
   var avvisa: ((String) -> Void)?
 
-  func arriva(_ numero: String) {
+  /// Anche dalle azioni di Siri e Apple Intelligence (plugins/intenti, nel target dell'app).
+  public func arriva(_ numero: String) {
     if let avvisa {
       avvisa(numero)
     } else {

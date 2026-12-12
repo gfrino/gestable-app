@@ -34,6 +34,8 @@ function senzaFirebaseAndroid(testo) {
 /** @type {import('expo/fingerprint').Config} */
 module.exports = {
   sourceSkips: ['ExpoConfigVersions'],
+  // Il codice Swift delle azioni di Siri: lo copia nel progetto plugins/intenti-apple.js.
+  extraSources: [{ type: 'dir', filePath: 'plugins/intenti', reasons: ['plugins/intenti-apple'] }],
   // .easignore decide solo cosa caricare su EAS (serve a portarci google-services.json).
   ignorePaths: ['plugins/firebase-android.js', '.easignore', '../.easignore'],
   fileHookTransform: (source, chunk) => {

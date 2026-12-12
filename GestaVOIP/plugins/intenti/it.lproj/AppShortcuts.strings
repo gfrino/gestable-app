@@ -1,0 +1,21 @@
+/* Frasi di Siri in italiano (chiavi: le frasi inglesi di ScorciatoieGestable.swift). */
+"Call a contact with ${applicationName}" = "Chiama un contatto con ${applicationName}";
+"Call ${contatto} with ${applicationName}" = "Chiama ${contatto} con ${applicationName}";
+"What's on my ${applicationName} agenda" = "Cosa c'è nella mia agenda di ${applicationName}";
+"Show my ${applicationName} agenda ${giorno}" = "Mostra la mia agenda di ${applicationName} di ${giorno}";
+"My appointments in ${applicationName}" = "I miei appuntamenti in ${applicationName}";
+"Directions to a contact with ${applicationName}" = "Indicazioni per un contatto con ${applicationName}";
+"Take me to ${contatto} with ${applicationName}" = "Portami da ${contatto} con ${applicationName}";
+"Directions to my next ${applicationName} appointment" = "Indicazioni per il prossimo appuntamento di ${applicationName}";
+"Take me to my next appointment with ${applicationName}" = "Portami al prossimo appuntamento con ${applicationName}";
+"Get an address in ${applicationName}" = "Cerca un indirizzo in ${applicationName}";
+"What's the address of ${contatto} in ${applicationName}" = "Qual è l'indirizzo di ${contatto} in ${applicationName}";
+"Call my next appointment with ${applicationName}" = "Chiama il prossimo appuntamento con ${applicationName}";
+"Who wrote to me in ${applicationName}" = "Chi mi ha scritto in ${applicationName}";
+"Check my ${applicationName} messages" = "Controlla i messaggi di ${applicationName}";
+"Send a message with ${applicationName}" = "Scrivi un messaggio con ${applicationName}";
+"Write to ${chat} with ${applicationName}" = "Scrivi a ${chat} con ${applicationName}";
+"Who called me in ${applicationName}" = "Chi mi ha chiamato in ${applicationName}";
+"Check missed calls in ${applicationName}" = "Controlla le chiamate perse in ${applicationName}";
+"Open a contact in ${applicationName}" = "Apri un contatto in ${applicationName}";
+"Open ${contatto} in ${applicationName}" = "Apri ${contatto} in ${applicationName}";
