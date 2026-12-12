@@ -29,6 +29,7 @@ import { idDispositivo, type Sessione } from '../odoo/sessione'
 import { segnalaErrore } from '../ui/crash'
 import * as nativo from '../../modules/gestable-nativo'
 import * as api from './api'
+import * as diagnostica from './diagnostica'
 import { tokenExpo } from './notificheChiamata'
 import { MotoreSip, motivoSip, type ContoSip, type InvitoSip, type SessioneSip } from './sip'
 import * as sistema from './sistema'
@@ -129,6 +130,8 @@ type Corrente = {
   controlloSquillo: ReturnType<typeof setInterval> | null
   /** Pausa o ripresa chiesta mentre JsSIP non poteva ancora mandare il re-INVITE. */
   riprovaAttesa?: ReturnType<typeof setTimeout> | null
+  /** Codici e contatori dell'audio, mandati a Odoo a fine chiamata. */
+  diag?: diagnostica.Diagnostica
 }
 
 const CHIAVE_LINEA = 'gestavoip.lineaCellulare'
@@ -699,6 +702,7 @@ export class Telefono {
       chiusa: false,
       attesaInvito: null,
       controlloSquillo: null,
+      diag: diagnostica.nuova(),
     }
     this.corrente = c
     this.aggiorna({
@@ -943,6 +947,7 @@ export class Telefono {
       chiusa: false,
       attesaInvito: null,
       controlloSquillo: null,
+      diag: diagnostica.nuova(),
     }
     this.corrente = c
     this.aggiorna({
@@ -989,6 +994,7 @@ export class Telefono {
   // ------------------------------------------------------------------
   private aggancia(c: Corrente, sessione: SessioneSip) {
     sessione.on('progress', () => {
+      diagnostica.evento(c.diag, 'progress')
       if (this.corrente === c && c.direzione === 'uscita') {
         this.aggiornaChiamata({ fase: 'squillo' })
       }
@@ -998,6 +1004,8 @@ export class Telefono {
         return
       }
       this.fermaTimer(c)
+      diagnostica.evento(c.diag, 'confirmed')
+      diagnostica.avvia(c.diag, sessione.connection)
       this.aggiornaChiamata({ fase: 'connessa', inizio: this.stato.chiamata?.inizio || Date.now() })
       sistema.collegata(c.uuid, c.direzione === 'uscita')
       sistema.senzaAttesaDiSistema(c.uuid, this.stato.chiamata?.nome || '', this.stato.chiamata?.numero || '')
@@ -1015,6 +1023,7 @@ export class Telefono {
           return
         }
         const s = pc.iceConnectionState
+        diagnostica.evento(c.diag, `ice ${s}`)
         if (s === 'disconnected') {
           this.aggiornaChiamata({ fase: 'riconnessione', avvisi: ['rete'] })
         } else if (s === 'connected' || s === 'completed') {
@@ -1022,8 +1031,19 @@ export class Telefono {
         }
       })
     })
-    sessione.on('ended', () => this.suFineSip(c, null))
-    sessione.on('failed', (e) => this.suFineSip(c, e.cause || null))
+    sessione.on('ended', (e) => {
+      diagnostica.evento(c.diag, `ended ${e?.originator || ''} ${e?.cause || ''}`.trim())
+      this.suFineSip(c, null)
+    })
+    sessione.on('failed', (e) => {
+      if (c.diag) {
+        const codice = (e?.message as { status_code?: number } | undefined)?.status_code
+        c.diag.codice = typeof codice === 'number' ? codice : c.diag.codice
+        c.diag.motivo = e?.cause || c.diag.motivo
+      }
+      diagnostica.evento(c.diag, `failed ${e?.originator || ''} ${e?.cause || ''}`.trim())
+      this.suFineSip(c, e.cause || null)
+    })
   }
 
   private suFineSip(c: Corrente, causa: string | null) {
@@ -1058,6 +1078,7 @@ export class Telefono {
       this.chiuse.add(c.callId)
     }
     this.fermaTimer(c)
+    this.mandaDiagnostica(c, errore)
     if (this.corrente === c) {
       this.corrente = null
     }
@@ -1161,6 +1182,7 @@ export class Telefono {
     }
     const fatto = si ? sessione.hold() : sessione.unhold()
     if (fatto) {
+      diagnostica.evento(c.diag, si ? 'hold' : 'unhold')
       this.aggiornaChiamata({ attesa: si })
       return
     }
@@ -1168,6 +1190,7 @@ export class Telefono {
       c.riprovaAttesa = setTimeout(() => this.applicaAttesa(uuid, si, tentativo + 1), 300)
       return
     }
+    diagnostica.evento(c.diag, si ? 'hold failed' : 'unhold failed')
     segnalaErrore(new Error(si ? 'pausa non riuscita' : 'ripresa non riuscita'), 'attesa SIP')
     // Il tasto torna allo stato vero, cosi' si puo' ripremere.
     const vero = sessione.isOnHold().local
@@ -1185,6 +1208,27 @@ export class Telefono {
     const si = !this.stato.chiamata.muto
     this.applicaMuto(c.uuid, si)
     sistema.muto(c.uuid, si)
+  }
+
+  /**
+   * A fine chiamata il rapporto va a Odoo, sulla stessa chiamata del registro
+   * (VOIP AI 2.59+). Solo per le chiamate che sono arrivate al SIP: uno squillo
+   * mai preso non ha niente da dire. Un Odoo piu' vecchio risponde 404: niente.
+   */
+  private mandaDiagnostica(c: Corrente, errore?: string) {
+    const d = c.diag
+    const sessione = this.sessione
+    if (!d || !sessione || !c.sessione) {
+      return
+    }
+    diagnostica.ferma(d)
+    c.diag = undefined
+    const dati = diagnostica.rapporto(d, {
+      direction: c.direzione,
+      answered: c.risposta,
+      error: errore ? true : undefined,
+    })
+    api.diagnosticaChiamata(sessione.server, c.callId, dati).catch(() => undefined)
   }
 
   async attesa() {

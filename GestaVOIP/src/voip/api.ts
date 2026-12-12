@@ -240,3 +240,17 @@ export function schedaContatto(server: string, numero: string): Promise<SchedaCo
   }
   return scheda
 }
+
+/**
+ * Il rapporto dell'app sulla chiamata appena finita (VOIP AI 2.59+): codici SIP,
+ * stato ICE, contatori RTP. Senza callId Odoo lo lega all'ultima chiamata
+ * dell'utente nelle ultime 2 ore.
+ */
+export async function diagnosticaChiamata(
+  server: string,
+  callId: string | null,
+  dati: Record<string, unknown>,
+): Promise<void> {
+  const id = callId && /^\d+$/.test(callId) ? Number(callId) : undefined
+  await rpc(server, '/ai_telemarketing/mobile/call_diag', { call_id: id, data: dati })
+}
