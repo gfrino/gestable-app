@@ -1,6 +1,6 @@
 /**
  * Apre un documento di Odoo da una notifica o da un'attivita': la schermata
- * nativa dell'app se c'e' (CRM, Vendite, Fatturazione, FP, Helpdesk, Ferie, Presenze, Spese, Contatti, Calendario,
+ * nativa dell'app se c'e' (CRM, Vendite, Fatturazione, FP, Helpdesk, Ferie, Presenze, Spese, Contatti, Calendario, VOIP AI,
  * chat), altrimenti il documento nella vista di Odoo Web.
  *
  * La vista di Odoo e' una scheda (nascosta): da una schermata aperta sopra le
@@ -60,6 +60,12 @@ function nativa(router: Router, modello: string, id: number, extra: Extra): bool
         return false
       }
       router.push({ pathname: '/spese/[id]', params })
+      return true
+    case 'ai.telemarketing.call.log':
+      router.push({ pathname: '/voipai/chiamata/[id]', params })
+      return true
+    case 'ai.telemarketing.number':
+      router.push({ pathname: '/voipai/numero', params })
       return true
     case 'discuss.channel':
       router.push({ pathname: '/messaggi/[id]', params: { ...params, tipo: 'channel', nome: extra.nome || '' } })

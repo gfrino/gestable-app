@@ -19,6 +19,7 @@ import { iconaCrm } from '../../odoo/crm'
 import { iconaFatturazione } from '../../odoo/fatturazione'
 import { iconaFerie } from '../../odoo/ferie'
 import { iconaFp } from '../../odoo/fp'
+import { iconaVoipAi } from '../../odoo/voipai'
 import { iconaPresenze, presenzePossibili, presenzeSalvate } from '../../odoo/presenze'
 import { iconaVendite } from '../../odoo/vendite'
 import { inviaOdoo, rottaOdoo } from '../../ui/comandiOdoo'
@@ -92,6 +93,7 @@ export default function SchedaGestable() {
       ? [{ chiave: 'fatturazione', nome: t('fatturazione.app'), percorso: '/fatturazione' as Href, immagine: iconaFatturazione(server) }]
       : []),
     ...(nativo && menu?.has(APP.fp) ? [{ chiave: 'fp', nome: t('fp.app'), percorso: '/fp' as Href, immagine: iconaFp(server) }] : []),
+    ...(nativo && menu?.has(APP.voipai) ? [{ chiave: 'voipai', nome: t('voipai.app'), percorso: '/voipai' as Href, immagine: iconaVoipAi(server) }] : []),
     ...(nativo && menu?.has(APP.ferie) ? [{ chiave: 'ferie', nome: t('ferie.app'), percorso: '/ferie' as Href, immagine: iconaFerie(server) }] : []),
     ...(nativo && (presenze || menu?.has(APP.presenze))
       ? [{ chiave: 'presenze', nome: t('presenze.app'), percorso: '/presenze' as Href, immagine: iconaPresenze(server) }]

@@ -57,6 +57,12 @@ function Navigazione() {
           <Stack.Screen name="crm/index" />
           <Stack.Screen name="crm/[id]" />
           <Stack.Screen name="crm/nuova" options={{ presentation: 'modal' }} />
+          <Stack.Screen name="voipai/index" />
+          <Stack.Screen name="voipai/numeri" />
+          <Stack.Screen name="voipai/numero" options={{ presentation: 'modal' }} />
+          <Stack.Screen name="voipai/registro" />
+          <Stack.Screen name="voipai/chiamata/[id]" />
+          <Stack.Screen name="voipai/orari" />
           <Stack.Screen name="vendite/index" />
           <Stack.Screen name="vendite/[id]" />
           <Stack.Screen name="vendite/nuovo" options={{ presentation: 'modal' }} />

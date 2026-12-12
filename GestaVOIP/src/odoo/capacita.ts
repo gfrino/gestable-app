@@ -35,6 +35,8 @@ export const APP = {
   fatturazione: 'account.menu_finance',
   /** FP - Financial Planning (modulo ticinoWEB tw_financial_planning). */
   fp: 'tw_financial_planning.menu_financial_planning_root',
+  /** VOIP AI (modulo ticinoWEB ai_telemarketing_twilio): centralino e assistente AI. */
+  voipai: 'ai_telemarketing_twilio.ai_telemarketing_menu_root',
   /**
    * Presenze (hr_attendance): la radice del menu la vede solo chi gestisce le
    * presenze; il dipendente timbra senza menu (vedi odoo/presenze.ts).
@@ -63,6 +65,7 @@ export const APP_NATIVE: readonly string[] = [
   APP.fatturazione,
   APP.fp,
   APP.presenze,
+  APP.voipai,
   // Le Spese sono native solo dove c'e' lo scanner (build 1.2+ su iPhone).
   ...(spesePossibili ? [APP.spese] : []),
 ]
