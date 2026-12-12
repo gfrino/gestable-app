@@ -22,12 +22,15 @@
         "CARPLAY_ENTITLED": "1"
       },
       "android": {
-        "buildType": "app-bundle"
+        "buildType": "app-bundle",
+        "uploadDebugSymbols": true
       },
       "channel": "production",
       "ios": {
-        "image": "macos-tahoe-26.6-xcode-27.2"
-      }
+        "image": "macos-tahoe-26.6-xcode-27.2",
+        "uploadDebugSymbols": true
+      },
+      "uploadSourceMaps": true
     }
   },
   "submit": {
