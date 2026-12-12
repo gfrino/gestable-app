@@ -4,10 +4,26 @@ import { useTelefono } from '../voip/Contesto'
 import { apriPermessoSchermoIntero } from '../../modules/gestable-nativo'
 import { raggio, spazio, useColori } from './tema'
 
-/** Una riga che dice se il telefono squilla davvero, e se no perche'. */
-export function StatoLinea() {
+/**
+ * Una riga che dice se il telefono squilla davvero, e se no perche'. Con
+ * «cellulare» (Odoo senza VOIP AI) dice solo che si chiama con la SIM.
+ */
+export function StatoLinea({ cellulare = false }: { cellulare?: boolean }) {
   const c = useColori()
   const { registrazione, motivo, tentativo, occupato, disponibile, uscita, schermoIntero } = useTelefono()
+
+  if (cellulare) {
+    return (
+      <View style={s.colonna}>
+        <View style={[s.riga, { backgroundColor: c.superficie2 }]} accessibilityRole="text">
+          <View style={[s.punto, { backgroundColor: c.testo2 }]} />
+          <Text style={[s.testo, { color: c.testo2 }]} numberOfLines={2}>
+            {t('telefono.linea.cellulare')}
+          </Text>
+        </View>
+      </View>
+    )
+  }
 
   let testo = uscita ? t('telefono.linea.pronto') : t('telefono.linea.soloEntrata')
   let colore = c.verde

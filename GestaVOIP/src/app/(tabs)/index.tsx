@@ -12,6 +12,7 @@ import { Alert, FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, S
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { t } from '../../i18n'
 import { cercaContatti, colleghi, type Collega, type Contatto } from '../../voip/api'
+import { cercaContatti as cercaInOdoo } from '../../odoo/contatti'
 import { conTelefono } from '../../odoo/sessione'
 import { useApp, useTelefono } from '../../voip/Contesto'
 import { telefono } from '../../voip/telefono'
@@ -19,6 +20,7 @@ import { ROTTA, schedaAvvio, useAspetto, type Scheda } from '../../ui/Aspetto'
 import { useDisponibili } from '../../ui/disponibili'
 import { MarchioOperatore } from '../../ui/MarchioOperatore'
 import { PulsanteMenu } from '../../ui/MenuLaterale'
+import { chiamaNumero } from '../../ui/chiama'
 import { StatoLinea } from '../../ui/StatoLinea'
 import { raggio, spazio, useColori } from '../../ui/tema'
 
@@ -29,23 +31,41 @@ const TASTI: [string, string][] = [
   ['*', ''], ['0', '+'], ['#', ''],
 ]
 
+/**
+ * Senza VOIP AI la ricerca del centralino non c'e': si cercano i contatti di
+ * Odoo con un numero (cellulare prima, poi fisso).
+ */
+async function cercaConNumero(server: string, testo: string): Promise<Contatto[]> {
+  const voci = await cercaInOdoo(server, testo, { ruolo: null, tipo: null }, 0, 12)
+  return voci
+    .filter((v) => v.cellulare || v.telefono)
+    .map((v) => ({
+      key: `p-${v.id}`,
+      id: v.id,
+      model: 'res.partner' as const,
+      name: v.nome,
+      subtitle: v.azienda || v.citta,
+      number: v.cellulare || v.telefono,
+      label: v.cellulare ? t('schede.cellulare') : t('schede.telefono'),
+    }))
+}
+
 // La scheda scelta come prima in Impostazioni si apre una volta sola, all'avvio:
 // dopo, toccando Tastierino, si resta qui.
 let avvioFatto = false
 
 /**
  * All'avvio l'app apre sempre questa scheda («/»): da qui si passa alla prima
- * scheda scelta in Impostazioni; senza VOIP AI il tastierino non c'e' e si va
- * sulla prima scheda disponibile (Odoo, se non si e' scelto altro).
+ * scheda scelta in Impostazioni (senza VOIP AI, finche' non si e' scelto
+ * altro, GestABLE). Il tastierino c'e' sempre: senza VOIP AI chiama con il
+ * cellulare.
  */
 export default function SchedaTastierino() {
-  const { sessione } = useApp()
   const router = useRouter()
   const { aspetto } = useAspetto()
-  const senza = !!sessione && !conTelefono(sessione)
   const disponibili = useDisponibili()
-  const prima = schedaAvvio(aspetto, { ...disponibili, telefono: !senza })
-  const vai = prima !== 'index' && (senza || !avvioFatto)
+  const prima = schedaAvvio(aspetto, disponibili)
+  const vai = prima !== 'index' && !avvioFatto
   // Si decide una volta, quando la scheda si monta: se poi l'ordine cambia
   // (da Impostazioni) non si deve saltare via dalla schermata aperta.
   const salto = useRef<Exclude<Scheda, 'index'> | ''>(vai ? (prima as Exclude<Scheda, 'index'>) : '')
@@ -61,15 +81,18 @@ export default function SchedaTastierino() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setPronto(true)
   }, [router])
-  return senza || !pronto ? null : <Tastierino />
+  return !pronto ? null : <Tastierino />
 }
 
 function Tastierino() {
   const c = useColori()
   const { sessione } = useApp()
   const { registrazione, uscita, lineaCellulare } = useTelefono()
+  // Senza VOIP AI sul server si chiama con la linea del cellulare.
+  const cellulare = !!sessione && !conTelefono(sessione)
   // Senza linea nel centralino GestABLE non chiama: lo si dice qui, dove si chiama.
-  const spiegazione = lineaCellulare ? '' : registrazione === 'senza-sip' ? t('telefono.senzaSip') : !uscita ? t('telefono.senzaUscita') : ''
+  const spiegazione =
+    cellulare || lineaCellulare ? '' : registrazione === 'senza-sip' ? t('telefono.senzaSip') : !uscita ? t('telefono.senzaUscita') : ''
   const [modo, setModo] = useState<'numero' | 'nome'>('numero')
   const [testo, setTesto] = useState('')
   const [nome, setNome] = useState('')
@@ -79,12 +102,12 @@ function Tastierino() {
   // I colleghi con l'interno: compaiono per primi fra i suggerimenti.
   const [interni, setInterni] = useState<Collega[]>([])
   useEffect(() => {
-    if (sessione) {
+    if (sessione && !cellulare) {
       colleghi(sessione.server)
         .then(setInterni)
         .catch(() => undefined)
     }
-  }, [sessione])
+  }, [sessione, cellulare])
   // Con il tastierino si cerca fra i numeri da 3 cifre in su; con la ricerca
   // per nome dal secondo carattere.
   const termine = (modo === 'nome' ? nome : testo).trim()
@@ -99,12 +122,13 @@ function Tastierino() {
     }
     const mia = ++ricerca.current
     const timer = setTimeout(() => {
-      cercaContatti(sessione.server, termine)
+      const richiesta = cellulare ? cercaConNumero(sessione.server, termine) : cercaContatti(sessione.server, termine)
+      richiesta
         .then((voci) => mia === ricerca.current && setTrovati({ termine, voci }))
         .catch(() => mia === ricerca.current && setTrovati({ termine, voci: [] }))
     }, 250)
     return () => clearTimeout(timer)
-  }, [cerca, termine, sessione])
+  }, [cerca, termine, sessione, cellulare])
 
   // Si mostrano solo i risultati della ricerca corrente, e solo le voci con un
   // nome vero: in Odoo ci sono record il cui nome e' il numero stesso
@@ -168,6 +192,12 @@ function Tastierino() {
       return
     }
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)
+    if (cellulare) {
+      chiamaNumero(sessione, numero, scelto?.name || '')
+      setTesto('')
+      setScelto(null)
+      return
+    }
     try {
       await telefono.chiamaDaApp(numero, scelto?.name || '')
       setTesto('')
@@ -258,7 +288,7 @@ function Tastierino() {
         <View style={s.altoLato}>
           <PulsanteMenu />
         </View>
-        <StatoLinea />
+        <StatoLinea cellulare={cellulare} />
         <View style={s.altoLato} />
       </View>
 
@@ -344,9 +374,11 @@ function Tastierino() {
           ) : null}
         </View>
       </View>
-      <View style={s.marchio}>
-        <MarchioOperatore colore={c.testo3} altezza={26} />
-      </View>
+      {cellulare ? null : (
+        <View style={s.marchio}>
+          <MarchioOperatore colore={c.testo3} altezza={26} />
+        </View>
+      )}
     </SafeAreaView>
   )
 }

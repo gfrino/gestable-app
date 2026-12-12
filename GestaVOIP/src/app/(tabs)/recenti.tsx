@@ -1,7 +1,8 @@
 /**
  * Le chiamate dal registro di Odoo: «Mie» (di questo operatore) o «Tutte»
  * (dell'azienda, con il nome del collega che le ha fatte o ricevute). Un
- * tocco richiama.
+ * tocco richiama. Senza VOIP AI sul server: le chiamate fatte dall'app con il
+ * cellulare, salvate su questo telefono.
  */
 
 import Ionicons from '@expo/vector-icons/Ionicons'
@@ -16,10 +17,16 @@ import { useApp } from '../../voip/Contesto'
 import { telefono } from '../../voip/telefono'
 import { raggio, spazio, useColori } from '../../ui/tema'
 import { leggi, scrivi } from '../../odoo/archivio'
+import { conTelefono } from '../../odoo/sessione'
+import { chiamaNumero } from '../../ui/chiama'
+import { chiamateCellulare, type ChiamataCellulare } from '../../voip/registroCellulare'
 
 function quando(data: string): string {
   // Odoo manda le date in UTC senza fuso: lo si aggiunge prima di convertirle.
-  const d = new Date(data.replace(' ', 'T') + 'Z')
+  return quandoData(new Date(data.replace(' ', 'T') + 'Z'))
+}
+
+function quandoData(d: Date): string {
   const oggi = new Date()
   const ora = d.toLocaleTimeString(loc(), { hour: '2-digit', minute: '2-digit' })
   if (d.toDateString() === oggi.toDateString()) {
@@ -47,6 +54,72 @@ function operatore(v: VoceRegistro, uid: number): string {
 }
 
 export default function Recenti() {
+  const { sessione } = useApp()
+  return sessione && !conTelefono(sessione) ? <RecentiCellulare /> : <RecentiOdoo />
+}
+
+/** Senza VOIP AI: le chiamate fatte dall'app con la linea del cellulare. */
+function RecentiCellulare() {
+  const c = useColori()
+  const { sessione } = useApp()
+  const server = sessione?.server || ''
+  const uid = sessione?.utente.uid || 0
+  const [voci, setVoci] = useState<ChiamataCellulare[]>(() => (server ? chiamateCellulare(server, uid) : []))
+
+  useFocusEffect(
+    useCallback(() => {
+      if (server) {
+        setVoci(chiamateCellulare(server, uid))
+      }
+    }, [server, uid]),
+  )
+
+  function richiama(v: ChiamataCellulare) {
+    chiamaNumero(sessione, v.numero, v.nome)
+    setTimeout(() => setVoci(chiamateCellulare(server, uid)), 500)
+  }
+
+  return (
+    <SafeAreaView style={[s.pagina, { backgroundColor: c.sfondo }]} edges={['top', 'left', 'right']}>
+      <View style={s.testa}>
+        <PulsanteMenu />
+        <Text style={[s.titolo, { color: c.testo }]}>{t('schede.recenti')}</Text>
+      </View>
+      <Text style={[s.nota, { color: c.testo3 }]}>{t('schede.recentiCellulare')}</Text>
+      <FlatList
+        data={voci}
+        keyExtractor={(v) => v.id}
+        ListEmptyComponent={<Text style={[s.vuoto, { color: c.testo3 }]}>{t('schede.nessunaChiamataCellulare')}</Text>}
+        ItemSeparatorComponent={() => <View style={[s.sep, { backgroundColor: c.bordo }]} />}
+        renderItem={({ item }) => {
+          const nome = item.nome || item.numero
+          return (
+            <Pressable
+              onPress={() => richiama(item)}
+              style={({ pressed }) => [s.voce, { backgroundColor: pressed ? c.superficie2 : c.superficie }]}
+              accessibilityRole="button"
+              accessibilityLabel={t('schede.richiama', { nome })}
+            >
+              <Ionicons name="arrow-up" size={18} color={c.primario} />
+              <View style={{ flex: 1 }}>
+                <Text style={[s.nome, { color: c.testo }]} numberOfLines={1}>
+                  {nome}
+                </Text>
+                <Text style={[s.sub, { color: c.testo2 }]} numberOfLines={1}>
+                  {item.nome ? item.numero : t('schede.inUscita')}
+                </Text>
+              </View>
+              <Text style={[s.ora, { color: c.testo3 }]}>{quandoData(item.data)}</Text>
+            </Pressable>
+          )
+        }}
+        contentContainerStyle={{ paddingBottom: spazio.xl }}
+      />
+    </SafeAreaView>
+  )
+}
+
+function RecentiOdoo() {
   const c = useColori()
   const { sessione } = useApp()
   const uid = sessione?.utente.uid || 0
@@ -183,6 +256,7 @@ const s = StyleSheet.create({
   chi: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 3 },
   chiTesto: { fontSize: 13, fontWeight: '600' },
   errore: { paddingHorizontal: spazio.xl, marginBottom: spazio.s },
+  nota: { fontSize: 13, paddingHorizontal: spazio.xl, marginBottom: spazio.s },
   vuoto: { textAlign: 'center', marginTop: spazio.xxl },
   sep: { height: StyleSheet.hairlineWidth, marginLeft: 56 },
   voce: { flexDirection: 'row', alignItems: 'center', gap: spazio.l, paddingHorizontal: spazio.xl, paddingVertical: spazio.m, minHeight: 64 },

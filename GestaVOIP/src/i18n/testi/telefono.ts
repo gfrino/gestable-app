@@ -68,6 +68,7 @@ export const it = {
 
   // Riga dello stato della linea
   'telefono.linea.pronto': 'Pronto: ricevi e fai chiamate',
+  'telefono.linea.cellulare': 'Chiami con la linea del cellulare',
   'telefono.linea.soloEntrata': 'Pronto: ricevi chiamate (in uscita non da GestABLE)',
   'telefono.linea.nonDisponibile': 'Non disponibile: le chiamate non squillano qui',
   'telefono.linea.collegamento': 'Collegamento al centralino...',
@@ -141,6 +142,7 @@ export const en: Record<keyof typeof it, string> = {
   'telefono.sip.nonCollegato': "The phone isn't connected to the phone system: try again shortly.",
 
   'telefono.linea.pronto': 'Ready: make and receive calls',
+  'telefono.linea.cellulare': 'Calls use your mobile line',
   'telefono.linea.soloEntrata': 'Ready: receive calls (no outgoing calls from GestABLE)',
   'telefono.linea.nonDisponibile': "Unavailable: calls won't ring here",
   'telefono.linea.collegamento': 'Connecting to the phone system...',

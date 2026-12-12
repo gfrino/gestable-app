@@ -27,6 +27,8 @@ export const it = {
 
   // Recenti
   'schede.nessunaChiamata': 'Nessuna chiamata, per ora.',
+  'schede.recentiCellulare': 'Le chiamate fatte da GestABLE con il cellulare, salvate su questo telefono.',
+  'schede.nessunaChiamataCellulare': 'Nessuna chiamata. Quelle che fai da GestABLE compariranno qui.',
   'schede.mie': 'Mie',
   'schede.tutte': 'Tutte',
   'schede.assistenteAI': 'Assistente AI',
@@ -133,6 +135,8 @@ export const en: Record<keyof typeof it, string> = {
   'schede.cancella': 'Delete',
 
   'schede.nessunaChiamata': 'No calls yet.',
+  'schede.recentiCellulare': 'Calls made from GestABLE with your mobile line, saved on this phone.',
+  'schede.nessunaChiamataCellulare': 'No calls yet. Calls you make from GestABLE will show up here.',
   'schede.mie': 'Mine',
   'schede.tutte': 'All',
   'schede.assistenteAI': 'AI assistant',
