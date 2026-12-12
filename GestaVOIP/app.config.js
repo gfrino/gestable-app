@@ -93,7 +93,7 @@ module.exports = {
 
     android: {
       package: IDENTIFICATIVO,
-      versionCode: 7,
+      versionCode: 8,
       ...(firebaseAndroid ? { googleServicesFile: fileAndroid } : {}),
       adaptiveIcon: {
         backgroundColor: '#FFFFFF',

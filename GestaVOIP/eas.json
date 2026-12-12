@@ -42,6 +42,15 @@
       "ios": {
         "ascAppId": "6838846263"
       }
+    },
+    "store": {
+      "android": {
+        "track": "production",
+        "releaseStatus": "completed"
+      },
+      "ios": {
+        "ascAppId": "6838846263"
+      }
     }
   }
 }
