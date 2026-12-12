@@ -2,6 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import { Tabs, usePathname, useRouter } from 'expo-router'
 import { useEffect, useRef } from 'react'
 import { Image, Platform } from 'react-native'
+import { segnaAvvio } from '../../ui/avvio'
 import { ICONE_SCHEDE, MENU, ROTTA, SCHEDE, schedaAvvio, schedeVisibili, titoloScheda, useAspetto, type Scheda } from '../../ui/Aspetto'
 import { useDisponibili } from '../../ui/disponibili'
 import { useMenu } from '../../ui/MenuLaterale'
@@ -25,6 +26,14 @@ export default function LayoutSchede() {
   const aperta = useRef(false)
   // La schermata si apre e si chiude solo con l'app davanti (vedi ui/davanti.ts).
   const davanti = useDavanti()
+
+  // Partiti su un'altra scheda che il Tastierino («/»): l'avvio e' fatto, e
+  // il primo tocco su Tastierino non deve rimandare alla prima scheda.
+  useEffect(() => {
+    if (percorso && percorso !== '/') {
+      segnaAvvio()
+    }
+  }, [percorso])
 
   // La schermata della chiamata si apre da sola quando una chiamata parte o
   // viene accettata (anche da CallKit, con l'app ripresa dallo schermo

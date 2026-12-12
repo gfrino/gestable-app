@@ -257,7 +257,7 @@ const s = StyleSheet.create({
   chiTesto: { fontSize: 13, fontWeight: '600' },
   errore: { paddingHorizontal: spazio.xl, marginBottom: spazio.s },
   nota: { fontSize: 13, paddingHorizontal: spazio.xl, marginBottom: spazio.s },
-  vuoto: { textAlign: 'center', marginTop: spazio.xxl },
+  vuoto: { textAlign: 'center', marginTop: spazio.xxl, paddingHorizontal: spazio.xl },
   sep: { height: StyleSheet.hairlineWidth, marginLeft: 56 },
   voce: { flexDirection: 'row', alignItems: 'center', gap: spazio.l, paddingHorizontal: spazio.xl, paddingVertical: spazio.m, minHeight: 64 },
   nome: { fontSize: 16, fontWeight: '600' },

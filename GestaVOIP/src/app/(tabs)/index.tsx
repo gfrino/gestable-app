@@ -20,6 +20,7 @@ import { ROTTA, schedaAvvio, useAspetto, type Scheda } from '../../ui/Aspetto'
 import { useDisponibili } from '../../ui/disponibili'
 import { MarchioOperatore } from '../../ui/MarchioOperatore'
 import { PulsanteMenu } from '../../ui/MenuLaterale'
+import { avvioFatto, segnaAvvio } from '../../ui/avvio'
 import { chiamaNumero } from '../../ui/chiama'
 import { StatoLinea } from '../../ui/StatoLinea'
 import { raggio, spazio, useColori } from '../../ui/tema'
@@ -50,10 +51,6 @@ async function cercaConNumero(server: string, testo: string): Promise<Contatto[]
     }))
 }
 
-// La scheda scelta come prima in Impostazioni si apre una volta sola, all'avvio:
-// dopo, toccando Tastierino, si resta qui.
-let avvioFatto = false
-
 /**
  * All'avvio l'app apre sempre questa scheda («/»): da qui si passa alla prima
  * scheda scelta in Impostazioni (senza VOIP AI, finche' non si e' scelto
@@ -65,7 +62,7 @@ export default function SchedaTastierino() {
   const { aspetto } = useAspetto()
   const disponibili = useDisponibili()
   const prima = schedaAvvio(aspetto, disponibili)
-  const vai = prima !== 'index' && !avvioFatto
+  const vai = prima !== 'index' && !avvioFatto()
   // Si decide una volta, quando la scheda si monta: se poi l'ordine cambia
   // (da Impostazioni) non si deve saltare via dalla schermata aperta.
   const salto = useRef<Exclude<Scheda, 'index'> | ''>(vai ? (prima as Exclude<Scheda, 'index'>) : '')
@@ -73,7 +70,7 @@ export default function SchedaTastierino() {
   const [pronto, setPronto] = useState(!vai)
   // <Redirect> qui non basta: alla prima navigazione dell'app viene ignorato.
   useEffect(() => {
-    avvioFatto = true
+    segnaAvvio()
     if (salto.current) {
       router.replace(`/${ROTTA[salto.current]}` as Parameters<typeof router.replace>[0])
     }
