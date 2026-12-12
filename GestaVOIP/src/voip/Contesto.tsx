@@ -5,7 +5,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Alert } from 'react-native'
 import { t } from '../i18n'
-import { messaggioNonAutorizzato, messaggioNonVerificabile, verificaServer as autorizzato } from '../odoo/autorizzati'
+import { avvisoProva, messaggioNonAutorizzato, messaggioNonVerificabile, verificaServer as autorizzato } from '../odoo/autorizzati'
 import { accedi, accediDallaPagina, confermaCodice, dimenticaContesto, ErroreOdoo, esci, infoServer, infoSessione, sessioneAutomatica, type InfoServer, type Utente } from '../odoo/client'
 import { dimenticaMenu } from '../odoo/capacita'
 import { conTelefono, dimenticaSessione, leggiSessione, salvaSessione, type Sessione } from '../odoo/sessione'
@@ -62,6 +62,13 @@ export function ProviderApp({ children }: { children: ReactNode }) {
           if (vivo && esito === 'non-autorizzato') {
             void chiudiLocale()
             Alert.alert(t('accesso.serverNonAbilitato'), messaggioNonAutorizzato())
+          } else if (vivo && esito === 'autorizzato') {
+            // Prova gratuita agli ultimi giorni: un avviso al giorno, senza prezzi ne' link.
+            void avvisoProva(s.server).then((testo) => {
+              if (vivo && testo) {
+                Alert.alert(t('accesso.provaTitolo'), testo)
+              }
+            })
           }
         })
       }
@@ -130,7 +137,8 @@ export function ProviderApp({ children }: { children: ReactNode }) {
         // e' abilitato lo sa subito, senza digitare la password.
         const esito = await autorizzato(indirizzo)
         if (esito === 'non-autorizzato') {
-          throw new ErroreOdoo('server', messaggioNonAutorizzato())
+          // La schermata di accesso offre la prova gratuita.
+          throw new ErroreOdoo('licenza', messaggioNonAutorizzato())
         }
         if (esito === 'non-verificabile') {
           throw new ErroreOdoo('rete', messaggioNonVerificabile())

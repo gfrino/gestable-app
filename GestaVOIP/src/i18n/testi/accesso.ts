@@ -88,7 +88,19 @@ export const it = {
 
   // Server autorizzati
   'accesso.serverNonAbilitato': 'Server non abilitato',
-  'accesso.nonAutorizzato': 'Questo Odoo non è abilitato per GestABLE. Per attivarlo contatta ticinoWEB.',
+  'accesso.nonAutorizzato': 'Questo Odoo non ha ancora una licenza GestABLE attiva.',
+  'accesso.provaGratis': 'Prova gratis per 30 giorni',
+  'accesso.provaTesto': "Tutti i colleghi possono usare l'app GestABLE con questo Odoo. Senza impegno e senza carta di credito.",
+  'accesso.provaEmail': 'La tua email (facoltativa, per i promemoria)',
+  'accesso.provaAggiorna': 'Aggiorna',
+  'accesso.provaTitolo': 'Prova gratuita',
+  'accesso.provaFinisce_uno': 'La prova gratuita di GestABLE finisce domani. Ti abbiamo scritto per email come continuare.',
+  'accesso.provaFinisce_piu': 'La prova gratuita di GestABLE finisce tra {n} giorni. Ti abbiamo scritto per email come continuare.',
+  'accesso.provaFinisceOggi': 'La prova gratuita di GestABLE finisce oggi. Ti abbiamo scritto per email come continuare.',
+  'accesso.provaUsata': "La prova gratuita per questo Odoo è già stata usata. Come continuare è spiegato nell'email della prova.",
+  'accesso.provaScaduta': 'La licenza GestABLE di questo Odoo è scaduta. Per riattivarla contatta ticinoWEB.',
+  'accesso.provaNonOdoo': 'A questo indirizzo non risponde un Odoo raggiungibile da internet.',
+  'accesso.provaOccupato': 'Troppi tentativi: riprova tra un minuto.',
   'accesso.nonVerificabile': 'Non riesco a verificare il server: controlla la connessione a internet e riprova.',
 }
 
@@ -180,6 +192,18 @@ export const en: Record<keyof typeof it, string> = {
 
   // Server autorizzati
   'accesso.serverNonAbilitato': 'Server not enabled',
-  'accesso.nonAutorizzato': 'This Odoo is not enabled for GestABLE. Contact ticinoWEB to activate it.',
+  'accesso.nonAutorizzato': 'This Odoo does not have an active GestABLE licence yet.',
+  'accesso.provaGratis': 'Try free for 30 days',
+  'accesso.provaTesto': 'Everyone in your company can use the GestABLE app with this Odoo. No commitment, no credit card.',
+  'accesso.provaEmail': 'Your email (optional, for reminders)',
+  'accesso.provaAggiorna': 'Refresh',
+  'accesso.provaTitolo': 'Free trial',
+  'accesso.provaFinisce_uno': 'Your free GestABLE trial ends tomorrow. We have emailed you how to continue.',
+  'accesso.provaFinisce_piu': 'Your free GestABLE trial ends in {n} days. We have emailed you how to continue.',
+  'accesso.provaFinisceOggi': 'Your free GestABLE trial ends today. We have emailed you how to continue.',
+  'accesso.provaUsata': 'The free trial for this Odoo has already been used. The trial email explains how to continue.',
+  'accesso.provaScaduta': 'The GestABLE licence of this Odoo has expired. Contact ticinoWEB to reactivate it.',
+  'accesso.provaNonOdoo': 'No Odoo reachable from the internet answers at this address.',
+  'accesso.provaOccupato': 'Too many attempts: try again in a minute.',
   'accesso.nonVerificabile': "Can't verify the server. Check your internet connection and try again.",
 }

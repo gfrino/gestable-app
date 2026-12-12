@@ -10,7 +10,7 @@
 import { t } from '../i18n'
 
 /** occupato = Odoo si sta riavviando o e' sovraccarico (502/503/504 dal proxy): passa da solo. */
-export type TipoErrore = 'sessione' | 'rete' | 'server' | 'occupato' | 'accesso' | 'modulo' | 'codice'
+export type TipoErrore = 'sessione' | 'rete' | 'server' | 'occupato' | 'accesso' | 'modulo' | 'codice' | 'licenza'
 
 export class ErroreOdoo extends Error {
   tipo: TipoErrore

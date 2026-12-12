@@ -4,6 +4,7 @@
  *
  * Il primo passo verifica subito il server e mostra il nome dell'azienda:
  * chi sbaglia indirizzo lo vede prima di digitare la password, non dopo.
+ * Un Odoo senza licenza puo' aprire qui la prova gratuita di 30 giorni (un tocco).
  */
 
 import { useState } from 'react'
@@ -19,7 +20,8 @@ import {
   View,
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { t } from '../i18n'
+import { lingua, t } from '../i18n'
+import { chiediProva, type EsitoProva } from '../odoo/autorizzati'
 import { ErroreOdoo, normalizzaIndirizzo, type InfoServer } from '../odoo/client'
 import { useApp } from '../voip/Contesto'
 import { raggio, spazio, useColori } from '../ui/tema'
@@ -39,6 +41,9 @@ export default function Login() {
   const [codice, setCodice] = useState('')
   const [occupato, setOccupato] = useState(false)
   const [errore, setErrore] = useState('')
+  // Odoo senza licenza: si offre la prova gratuita.
+  const [senzaLicenza, setSenzaLicenza] = useState(false)
+  const [emailProva, setEmailProva] = useState('')
 
   async function verifica() {
     const url = normalizzaIndirizzo(indirizzo)
@@ -51,11 +56,38 @@ export default function Login() {
     try {
       setInfo(await verificaServer(url))
       setServer(url)
+      setSenzaLicenza(false)
     } catch (e) {
+      setSenzaLicenza(e instanceof ErroreOdoo && e.tipo === 'licenza')
       setErrore(e instanceof Error ? e.message : String(e))
     } finally {
       setOccupato(false)
     }
+  }
+
+  const MESSAGGI_PROVA: Partial<Record<EsitoProva, string>> = {
+    trial_used: 'accesso.provaUsata',
+    expired: 'accesso.provaScaduta',
+    not_odoo: 'accesso.provaNonOdoo',
+    invalid: 'accesso.provaNonOdoo',
+    busy: 'accesso.provaOccupato',
+    rete: 'accesso.nonVerificabile',
+  }
+
+  async function prova() {
+    const url = normalizzaIndirizzo(indirizzo)
+    if (!url) {
+      return
+    }
+    setOccupato(true)
+    const esito = await chiediProva(url, emailProva, lingua())
+    setOccupato(false)
+    if (esito === 'ok' || esito === 'active') {
+      // La lista di ticinoweb.online ha gia' il server: si continua con l'accesso.
+      await verifica()
+      return
+    }
+    setErrore(t(MESSAGGI_PROVA[esito] ?? 'accesso.nonVerificabile'))
   }
 
   async function accedi() {
@@ -150,7 +182,10 @@ export default function Login() {
               <TextInput
                 style={campo}
                 value={indirizzo}
-                onChangeText={setIndirizzo}
+                onChangeText={(testo) => {
+                  setIndirizzo(testo)
+                  setSenzaLicenza(false)
+                }}
                 placeholder={t('accesso.indirizzoEsempio')}
                 placeholderTextColor={c.testo3}
                 autoCapitalize="none"
@@ -159,7 +194,32 @@ export default function Login() {
                 returnKeyType="next"
                 onSubmitEditing={verifica}
               />
-              <Pulsante testo={t('accesso.continua')} onPress={verifica} occupato={occupato} />
+              {senzaLicenza ? (
+                <View style={[s.nota, { backgroundColor: c.superficie, borderColor: c.bordo }]}>
+                  <Text style={[s.notaTitolo, { color: c.testo }]}>{t('accesso.nonAutorizzato')}</Text>
+                  <Text style={[s.notaTesto, { color: c.testo2 }]}>{t('accesso.provaTesto')}</Text>
+                  <TextInput
+                    style={campo}
+                    value={emailProva}
+                    onChangeText={setEmailProva}
+                    placeholder={t('accesso.provaEmail')}
+                    placeholderTextColor={c.testo3}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="email-address"
+                    autoComplete="email"
+                    accessibilityLabel={t('accesso.provaEmail')}
+                  />
+                  <Pulsante testo={t('accesso.provaGratis')} onPress={prova} occupato={occupato} />
+                  <Pressable onPress={verifica} hitSlop={8} style={s.indietro} accessibilityRole="button">
+                    <Text style={[s.indietroTesto, { color: c.primario }]} numberOfLines={1}>
+                      {t('accesso.provaAggiorna')}
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <Pulsante testo={t('accesso.continua')} onPress={verifica} occupato={occupato} />
+              )}
             </View>
           ) : chiediCodice ? (
             <View style={s.blocco}>
@@ -236,7 +296,7 @@ export default function Login() {
             </View>
           )}
 
-          {errore ? (
+          {errore && !(senzaLicenza && errore === t('accesso.nonAutorizzato')) ? (
             <View style={[s.errore, { backgroundColor: c.rossoTenue }]}>
               <Text style={{ color: c.rosso }}>{errore}</Text>
             </View>
