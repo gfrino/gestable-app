@@ -23,7 +23,21 @@ import {
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { loc, t, tn } from '../../i18n'
-import { altroNellaChat, inviaChat, letture, messaggiChat, numeroDelPartner, segnaLetta, type Letture, type MessaggioChat } from '../../odoo/lavoro'
+import {
+  altroNellaChat,
+  infoWhatsapp,
+  inviaChat,
+  letture,
+  messaggiChat,
+  nomeWhatsapp,
+  numeroDelPartner,
+  segnaLetta,
+  statoWhatsapp,
+  type InfoWhatsapp,
+  type Letture,
+  type MessaggioChat,
+} from '../../odoo/lavoro'
+import { VERDE_WHATSAPP } from '../../ui/BadgeWhatsapp'
 import { conTelefono } from '../../odoo/sessione'
 import { chiamaNumero } from '../../ui/chiama'
 import { AURORA, AURORA_CHIARA } from '../../ui/odooIniettato'
@@ -70,8 +84,11 @@ export default function Conversazione() {
   const guasti = useRef(0)
   const [senzaRete, setSenzaRete] = useState(false)
   const scuro = useColorScheme() === 'dark'
-  const conSpunte = tipo === 'chat' || tipo === 'group'
+  // WhatsApp: si legge da Odoo (una notifica o un record possono aprire la chat con un altro tipo).
+  const [wa, setWa] = useState<InfoWhatsapp | null>(null)
+  const conSpunte = tipo === 'chat' || tipo === 'group' || !!wa
   const [letto, setLetto] = useState<Letture>({ visto: 0, ricevuto: 0 })
+  const [nonPartiti, setNonPartiti] = useState<Set<number>>(new Set())
   // Chat a due: chi chiamare (interno del collega o il suo numero).
   const [chiamata, setChiamata] = useState<{ numero: string; nome: string } | null>(null)
   const lista = useRef<FlatList<MessaggioChat>>(null)
@@ -83,10 +100,15 @@ export default function Conversazione() {
       return
     }
     try {
-      const [m, l] = await Promise.all([
-        messaggiChat(server, uid, canale),
-        conSpunte ? letture(server, uid, canale).catch(() => null) : Promise.resolve(null),
-      ])
+      const m = await messaggiChat(server, uid, canale)
+      let l: Letture | null = null
+      if (wa) {
+        const st = await statoWhatsapp(server, m.filter((x) => x.mio).map((x) => x.id))
+        l = st
+        setNonPartiti(st.errori)
+      } else if (conSpunte) {
+        l = await letture(server, uid, canale).catch(() => null)
+      }
       setMessaggi(m)
       caricato.current = true
       guasti.current = 0
@@ -109,7 +131,28 @@ export default function Conversazione() {
         setSenzaRete(true)
       }
     }
-  }, [server, uid, canale, aggiorna, conSpunte])
+  }, [server, uid, canale, aggiorna, conSpunte, wa])
+
+  useEffect(() => {
+    if (!server || !canale) {
+      return
+    }
+    let valido = true
+    infoWhatsapp(server, canale)
+      .then((info) => {
+        if (!valido || !info) {
+          return
+        }
+        setWa(info)
+        if (info.numero) {
+          setChiamata({ numero: info.numero, nome: nomeWhatsapp(nome || '') })
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      valido = false
+    }
+  }, [server, canale, nome])
 
   useEffect(() => {
     if (tipo !== 'chat' || !server || !canale || !sessione) {
@@ -176,7 +219,7 @@ export default function Conversazione() {
     }
     setInvio(true)
     try {
-      await inviaChat(server, canale, htmlDaTesto(pulito))
+      await inviaChat(server, canale, htmlDaTesto(pulito), !!wa)
       setTesto('')
       await carica()
     } catch (e) {
@@ -194,7 +237,14 @@ export default function Conversazione() {
       {/* La stessa sfumatura «Aurora» della scheda Odoo e della scheda GestABLE. */}
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, { experimental_backgroundImage: scuro ? AURORA : AURORA_CHIARA }]} />
       <Testata
-        titolo={tipo === 'chat' ? nome || t('lavoro.chat.chat') : `# ${nome || t('lavoro.chat.canale')}`}
+        titolo={
+          wa || tipo === 'whatsapp'
+            ? nomeWhatsapp(nome || t('lavoro.whatsapp.app'))
+            : tipo === 'chat'
+              ? nome || t('lavoro.chat.chat')
+              : `# ${nome || t('lavoro.chat.canale')}`
+        }
+        sottotitolo={wa ? (wa.numero ? `${t('lavoro.whatsapp.app')} · ${wa.numero}` : t('lavoro.whatsapp.app')) : undefined}
         destra={
           chiamata ? (
             <Pressable
@@ -241,7 +291,7 @@ export default function Conversazione() {
                           : { backgroundColor: c.superficie, borderBottomLeftRadius: 6, borderColor: c.bordo, borderWidth: StyleSheet.hairlineWidth },
                       ]}
                     >
-                      {!item.mio && !stessoAutore && tipo !== 'chat' ? (
+                      {!item.mio && !stessoAutore && tipo !== 'chat' && !(wa && !wa.gruppo) ? (
                         <Text style={[s.autore, { color: c.primario }]} numberOfLines={1}>
                           {item.autore}
                         </Text>
@@ -258,7 +308,16 @@ export default function Conversazione() {
                         <Text style={[s.ora, { color: item.mio ? c.primarioTesto : c.testo3 }]}>
                           {item.data ? oraBreve(item.data) : null}
                         </Text>
-                        {item.mio && conSpunte ? <Spunte id={item.id} letto={letto} chiaro={item.mio} /> : null}
+                        {item.mio && nonPartiti.has(item.id) ? (
+                          <Ionicons
+                            name="alert-circle"
+                            size={17}
+                            color={c.primarioTesto}
+                            accessibilityLabel={t('lavoro.whatsapp.nonPartito')}
+                          />
+                        ) : item.mio && conSpunte ? (
+                          <Spunte id={item.id} letto={letto} chiaro={item.mio} />
+                        ) : null}
                       </View>
                     </View>
                   </View>
@@ -276,12 +335,18 @@ export default function Conversazione() {
             </Text>
           </View>
         ) : null}
+        {wa?.chiusa ? (
+          <View style={[s.chiusa, { backgroundColor: c.superficie, borderTopColor: c.bordo }]}>
+            <Ionicons name="time-outline" size={18} color={c.testo2} />
+            <Text style={[s.chiusaTesto, { color: c.testo2 }]}>{t('lavoro.whatsapp.chiusa')}</Text>
+          </View>
+        ) : (
         <View style={[s.scrivi, { borderTopColor: c.bordo }]}>
           <TextInput
             style={[s.campo, { backgroundColor: c.superficie, borderColor: c.bordo, color: c.testo }]}
             value={testo}
             onChangeText={setTesto}
-            placeholder={t('lavoro.chat.scrivi')}
+            placeholder={wa ? t('lavoro.whatsapp.scrivi') : t('lavoro.chat.scrivi')}
             placeholderTextColor={c.testo3}
             multiline
             accessibilityLabel={t('lavoro.chat.messaggio')}
@@ -291,7 +356,7 @@ export default function Conversazione() {
             disabled={!testo.trim() || invio}
             style={({ pressed }) => [
               s.invia,
-              { backgroundColor: testo.trim() ? c.primario : c.superficie2, opacity: pressed ? 0.8 : 1 },
+              { backgroundColor: testo.trim() ? (wa ? VERDE_WHATSAPP : c.primario) : c.superficie2, opacity: pressed ? 0.8 : 1 },
             ]}
             accessibilityRole="button"
             accessibilityLabel={t('lavoro.chat.invia')}
@@ -299,10 +364,11 @@ export default function Conversazione() {
             {invio ? (
               <ActivityIndicator size="small" color={c.primarioTesto} />
             ) : (
-              <Ionicons name="arrow-up" size={22} color={testo.trim() ? c.primarioTesto : c.testo3} />
+              <Ionicons name="arrow-up" size={22} color={testo.trim() ? (wa ? '#FFFFFF' : c.primarioTesto) : c.testo3} />
             )}
           </Pressable>
         </View>
+        )}
       </KeyboardAvoidingView>
     </SafeAreaView>
   )
@@ -368,5 +434,7 @@ const s = StyleSheet.create({
   senzaReteTesto: { fontSize: 13, fontWeight: '600' },
   scrivi: { flexDirection: 'row', alignItems: 'flex-end', gap: spazio.s, padding: spazio.s, borderTopWidth: StyleSheet.hairlineWidth },
   campo: { flex: 1, minHeight: 42, maxHeight: 130, borderWidth: 1, borderRadius: 21, paddingHorizontal: 16, paddingTop: 11, paddingBottom: 10, fontSize: 16 },
+  chiusa: { flexDirection: 'row', alignItems: 'flex-start', gap: spazio.s, padding: spazio.m, borderTopWidth: StyleSheet.hairlineWidth },
+  chiusaTesto: { flex: 1, fontSize: 14, lineHeight: 19 },
   invia: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
 })

@@ -42,6 +42,8 @@ export const APP = {
    * presenze; il dipendente timbra senza menu (vedi odoo/presenze.ts).
    */
   presenze: 'hr_attendance.menu_hr_attendance_root',
+  /** WhatsApp (open_whatsapp_connector): le chat si leggono e si scrivono in Messaggi. */
+  whatsapp: 'open_whatsapp_connector.menu_owa_root',
 } as const
 
 /** C'e' l'Helpdesk (uno dei due) tra le app di questo utente? */
@@ -66,6 +68,7 @@ export const APP_NATIVE: readonly string[] = [
   APP.fp,
   APP.presenze,
   APP.voipai,
+  APP.whatsapp,
   // Le Spese sono native solo dove c'e' lo scanner (build 1.2+ su iPhone).
   ...(spesePossibili ? [APP.spese] : []),
 ]

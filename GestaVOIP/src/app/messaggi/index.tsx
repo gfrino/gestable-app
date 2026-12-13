@@ -4,7 +4,7 @@
  * toccandola o si segna come letta scorrendola a sinistra, senza aprirla.
  */
 
-import { useFocusEffect, useRouter } from 'expo-router'
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useCallback, useState } from 'react'
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
@@ -29,6 +29,8 @@ import { raggio, spazio, useColori } from '../../ui/tema'
 import { useApp } from '../../voip/Contesto'
 import { leggi, scrivi } from '../../odoo/archivio'
 import { Caricamento } from '../../ui/Caricamento'
+import { ConBadgeWhatsapp, VERDE_WHATSAPP } from '../../ui/BadgeWhatsapp'
+import Ionicons from '@expo/vector-icons/Ionicons'
 
 type Vista = 'chat' | 'notifiche'
 
@@ -38,6 +40,18 @@ export default function Messaggi() {
   const { sessione } = useApp()
   const { aggiorna } = useMenu()
   const [vista, setVista] = useState<Vista>('chat')
+  // «/messaggi?filtro=whatsapp» (dall'app WhatsApp della scheda GestABLE) apre solo le chat WhatsApp.
+  const { filtro } = useLocalSearchParams<{ filtro?: string }>()
+  const [soloWhatsapp, setSoloWhatsapp] = useState(filtro === 'whatsapp')
+  // La scheda resta montata: se si torna qui dall'app WhatsApp, il filtro si riaccende.
+  const [filtroVisto, setFiltroVisto] = useState(filtro)
+  if (filtro !== filtroVisto) {
+    setFiltroVisto(filtro)
+    if (filtro === 'whatsapp') {
+      setVista('chat')
+      setSoloWhatsapp(true)
+    }
+  }
   const [copia] = useState(() =>
     leggi<{ chat: Conversazione[]; notifiche: Notifica[]; totale: number }>(sessione?.server, sessione?.utente.uid, 'messaggi'),
   )
@@ -108,6 +122,9 @@ export default function Messaggi() {
 
   // Come in Odoo 20: quante chat (a due o di gruppo, non silenziate) hanno qualcosa da leggere.
   const nonLettiChat = (chat || []).filter((x) => x.nonLetti > 0 && x.conta !== false).length
+  const conWhatsapp = (chat || []).some((x) => x.whatsapp)
+  const nonLettiWhatsapp = (chat || []).filter((x) => x.whatsapp && x.nonLetti > 0 && x.conta !== false).length
+  const chatVisibili = chat && soloWhatsapp && conWhatsapp ? chat.filter((x) => x.whatsapp) : chat
 
   return (
     <SafeAreaView style={[s.pagina, { backgroundColor: c.sfondo }]} edges={['top', 'left', 'right']}>
@@ -145,13 +162,39 @@ export default function Messaggi() {
         })}
       </View>
 
+      {vista === 'chat' && conWhatsapp ? (
+        <View style={s.filtri} accessibilityRole="tablist">
+          {[false, true].map((wa) => {
+            const attivo = soloWhatsapp === wa
+            return (
+              <Pressable
+                key={String(wa)}
+                onPress={() => setSoloWhatsapp(wa)}
+                style={({ pressed }) => [
+                  s.filtro,
+                  { backgroundColor: attivo ? (wa ? VERDE_WHATSAPP : c.primario) : c.superficie, opacity: pressed ? 0.8 : 1 },
+                ]}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: attivo }}
+              >
+                {wa ? <Ionicons name="logo-whatsapp" size={15} color={attivo ? '#FFFFFF' : VERDE_WHATSAPP} /> : null}
+                <Text style={[s.filtroTesto, { color: attivo ? '#FFFFFF' : c.testo2 }]} numberOfLines={1}>
+                  {wa ? t('lavoro.whatsapp.app') : t('lavoro.messaggi.tutte')}
+                  {wa && nonLettiWhatsapp ? ` · ${nonLettiWhatsapp}` : ''}
+                </Text>
+              </Pressable>
+            )
+          })}
+        </View>
+      ) : null}
+
       {errore && !chat ? (
         <Text style={[s.vuoto, { color: c.rosso }]}>{errore}</Text>
       ) : !chat || !notifiche ? (
         <Caricamento style={{ marginTop: spazio.xxl }} />
       ) : vista === 'chat' ? (
         <FlatList
-          data={chat}
+          data={chatVisibili}
           keyExtractor={(x) => String(x.id)}
           refreshControl={<RefreshControl refreshing={ricarica} onRefresh={tiraGiu} tintColor={c.primario} />}
           ListEmptyComponent={
@@ -166,19 +209,21 @@ export default function Messaggi() {
                 }
                 style={({ pressed }) => [s.riga, { backgroundColor: pressed ? c.superficie : 'transparent' }]}
               >
-                <Avatar
-                  url={item.partnerId ? urlAvatar(server, 'res.partner', item.partnerId) : undefined}
-                  nome={item.nome}
-                  icona={item.tipo === 'chat' ? undefined : 'people'}
-                  lato={50}
-                />
+                <ConBadgeWhatsapp attivo={!!item.whatsapp} lato={50}>
+                  <Avatar
+                    url={item.partnerId ? urlAvatar(server, 'res.partner', item.partnerId) : undefined}
+                    nome={item.nome}
+                    icona={item.tipo === 'chat' || (item.whatsapp && !item.whatsapp.gruppo) ? undefined : 'people'}
+                    lato={50}
+                  />
+                </ConBadgeWhatsapp>
                 <View style={s.rigaCorpo}>
                   <View style={s.rigaSopra}>
                     <Text
                       style={[s.rigaTitolo, { color: c.testo, fontWeight: item.nonLetti ? '800' : '600' }]}
                       numberOfLines={1}
                     >
-                      {item.tipo === 'chat' ? item.nome : `# ${item.nome}`}
+                      {item.tipo === 'chat' || item.whatsapp ? item.nome : `# ${item.nome}`}
                     </Text>
                     <Text style={[s.ora, { color: item.nonLetti ? c.primario : c.testo3 }]}>
                       {quandoBreve(item.ultimo?.data || null)}
@@ -186,7 +231,9 @@ export default function Messaggi() {
                   </View>
                   <View style={s.rigaSopra}>
                     <Text style={[s.anteprima, { color: item.nonLetti ? c.testo : c.testo2 }]} numberOfLines={2}>
-                      {item.ultimo ? `${item.ultimo.mio ? `${t('lavoro.messaggi.tu')}: ` : item.tipo === 'chat' ? '' : `${item.ultimo.autore.split(' ')[0]}: `}${anteprima}` : ' '}
+                      {item.ultimo
+                        ? `${item.ultimo.mio ? `${t('lavoro.messaggi.tu')}: ` : item.tipo === 'chat' || (item.whatsapp && !item.whatsapp.gruppo) ? '' : `${nomeBreve(item.ultimo.autore)}: `}${anteprima}`
+                        : ' '}
                     </Text>
                     {item.nonLetti ? (
                       <View style={[s.badge, { backgroundColor: c.primario }]}>
@@ -255,7 +302,16 @@ const s = StyleSheet.create({
   rigaTitolo: { flex: 1, fontSize: 16 },
   ora: { fontSize: 12, fontVariant: ['tabular-nums'] },
   anteprima: { flex: 1, fontSize: 14, lineHeight: 19 },
+  filtri: { flexDirection: 'row', gap: spazio.s, paddingHorizontal: spazio.l, paddingBottom: spazio.s },
+  filtro: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 14, height: 32, borderRadius: 16 },
+  filtroTesto: { fontSize: 14, fontWeight: '700' },
   badge: { minWidth: 22, height: 22, borderRadius: 11, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' },
   badgeTesto: { fontSize: 12, fontWeight: '800' },
   vuoto: { fontSize: 15, textAlign: 'center', marginTop: spazio.xl, paddingHorizontal: spazio.xl },
 })
+
+/** Il nome breve di chi scrive in un gruppo: «ticinoWEB, Rita Ispan» → «Rita», «+41 78 …» resta il numero. */
+function nomeBreve(autore: string): string {
+  const persona = autore.includes(', ') ? autore.split(', ').pop() || autore : autore
+  return /^\+?\d/.test(persona) ? persona : persona.split(' ')[0]
+}

@@ -94,6 +94,16 @@ export default function SchedaGestable() {
       : []),
     ...(nativo && menu?.has(APP.fp) ? [{ chiave: 'fp', nome: t('fp.app'), percorso: '/fp' as Href, immagine: iconaFp(server) }] : []),
     ...(nativo && menu?.has(APP.voipai) ? [{ chiave: 'voipai', nome: t('voipai.app'), percorso: '/voipai' as Href, immagine: iconaVoipAi(server) }] : []),
+    ...(nativo && menu?.has(APP.whatsapp)
+      ? [
+          {
+            chiave: 'whatsapp',
+            nome: t('lavoro.whatsapp.app'),
+            percorso: { pathname: '/messaggi', params: { filtro: 'whatsapp' } } as Href,
+            immagine: `${server}/open_whatsapp_connector/static/description/icon.png`,
+          },
+        ]
+      : []),
     ...(nativo && menu?.has(APP.ferie) ? [{ chiave: 'ferie', nome: t('ferie.app'), percorso: '/ferie' as Href, immagine: iconaFerie(server) }] : []),
     ...(nativo && (presenze || menu?.has(APP.presenze))
       ? [{ chiave: 'presenze', nome: t('presenze.app'), percorso: '/presenze' as Href, immagine: iconaPresenze(server) }]

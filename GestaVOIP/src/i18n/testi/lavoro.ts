@@ -34,6 +34,18 @@ export const it = {
   'lavoro.chat.letto': 'Letto',
   'lavoro.chat.senzaRete': 'Connessione assente, riprovo da solo…',
 
+  // WhatsApp (open_whatsapp_connector o WhatsApp di Odoo Enterprise)
+  'lavoro.messaggi.tutte': 'Tutte',
+  'lavoro.whatsapp.app': 'WhatsApp',
+  'lavoro.whatsapp.nessuna': 'Nessuna conversazione WhatsApp.',
+  'lavoro.whatsapp.nessunaTesto': 'Le chat WhatsApp collegate al tuo Odoo compaiono qui, insieme alle altre.',
+  'lavoro.whatsapp.scrivi': 'Messaggio WhatsApp',
+  'lavoro.whatsapp.chiusa':
+    "Sono passate più di 24 ore dall'ultimo messaggio di questo contatto: WhatsApp accetta solo un messaggio modello, da mandare in Odoo.",
+  'lavoro.whatsapp.nonPartito': 'Non inviato su WhatsApp',
+  'lavoro.whatsapp.nonAperta': 'Non riesco ad aprire la conversazione WhatsApp.',
+  'lavoro.whatsapp.apri': 'Scrivi su WhatsApp',
+
   // Attivita'
   'lavoro.attivita.titolo': 'Attività',
   'lavoro.attivita.tipo': 'Attività',
@@ -83,6 +95,17 @@ export const en: Record<keyof typeof it, string> = {
   'lavoro.chat.ricevuto': 'Delivered',
   'lavoro.chat.letto': 'Read',
   'lavoro.chat.senzaRete': 'No connection, retrying…',
+
+  'lavoro.messaggi.tutte': 'All',
+  'lavoro.whatsapp.app': 'WhatsApp',
+  'lavoro.whatsapp.nessuna': 'No WhatsApp conversations.',
+  'lavoro.whatsapp.nessunaTesto': 'WhatsApp chats connected to your Odoo show up here, together with the others.',
+  'lavoro.whatsapp.scrivi': 'WhatsApp message',
+  'lavoro.whatsapp.chiusa':
+    'More than 24 hours have passed since this contact last wrote: WhatsApp only accepts a template message, sent from Odoo.',
+  'lavoro.whatsapp.nonPartito': 'Not sent on WhatsApp',
+  'lavoro.whatsapp.nonAperta': "Couldn't open the WhatsApp conversation.",
+  'lavoro.whatsapp.apri': 'Message on WhatsApp',
 
   'lavoro.attivita.titolo': 'Activities',
   'lavoro.attivita.tipo': 'Activity',

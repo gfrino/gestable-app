@@ -88,6 +88,8 @@ export type Conversazione = {
   /** Conta nel pallino e nel numero «Chat»: chat a due o di gruppo, non silenziata. */
   conta: boolean
   ultimo: { testo: string; autore: string; data: Date | null; mio: boolean } | null
+  /** Le conversazioni WhatsApp di Odoo (open_whatsapp_connector o WhatsApp di Odoo Enterprise). */
+  whatsapp?: { gruppo: boolean }
 }
 
 type Membro = {
@@ -100,11 +102,12 @@ type Membro = {
 
 /**
  * Come il contatore di Odoo 20: contano solo le chat a due e di gruppo, non
- * silenziate. I canali pubblici, WhatsApp, la chat del sito e simili si leggono
- * nella lista ma non accendono il pallino: non li legge quasi mai nessuno in Odoo.
+ * silenziate, e le chat WhatsApp con una persona (l'app le mostra insieme alle
+ * altre). I canali pubblici, i gruppi WhatsApp, la chat del sito e simili si
+ * leggono nella lista ma non accendono il pallino.
  */
-function contaPerPallino(tipo: string, m: Membro | undefined): boolean {
-  if (tipo !== 'chat' && tipo !== 'group') {
+function contaPerPallino(tipo: string, m: Membro | undefined, gruppoWhatsapp = false): boolean {
+  if (tipo !== 'chat' && tipo !== 'group' && !(tipo === 'whatsapp' && !gruppoWhatsapp)) {
     return false
   }
   if (m?.custom_notifications === 'no_notif') {
@@ -114,6 +117,20 @@ function contaPerPallino(tipo: string, m: Membro | undefined): boolean {
   return !muto || muto.getTime() < Date.now()
 }
 type Canale = { id: Id; name: string; channel_type: string }
+type CanaleWhatsapp = { id: Id; whatsapp_number: string | false; whatsapp_partner_id: M2o }
+
+/** I tipi di messaggio che sono conversazione (non avvisi di sistema). */
+const TIPI_CONVERSAZIONE = ['comment', 'email', 'whatsapp_message']
+
+/** Un gruppo WhatsApp ha un numero che finisce con «@g.us». */
+function eGruppoWhatsapp(numero: string | false | undefined): boolean {
+  return !!numero && numero.endsWith('@g.us')
+}
+
+/** «Rita Ispan (41765714982)» → «Rita Ispan»: il numero lo aggiunge il modulo al nome della conversazione. */
+export function nomeWhatsapp(nome: string): string {
+  return nome.replace(/\s*\(\+?\d[\d\s-]*\)\s*$/, '').trim() || nome
+}
 type Messaggio = {
   id: Id
   res_id: Id
@@ -157,14 +174,33 @@ export async function conversazioni(server: string, uid: number): Promise<Conver
       fields: ['channel_id', 'partner_id'],
     }),
     callKw<Messaggio[]>(server, 'mail.message', 'search_read', [], {
-      domain: [['model', '=', 'discuss.channel'], ['res_id', 'in', ids], ['message_type', 'in', ['comment', 'email']]],
-      fields: ['res_id', 'body', 'author_id', 'date'],
+      domain: [['model', '=', 'discuss.channel'], ['res_id', 'in', ids], ['message_type', 'in', TIPI_CONVERSAZIONE]],
+      fields: ['res_id', 'body', 'author_id', 'date', 'attachment_ids'],
       order: 'id desc',
       limit: Math.min(400, ids.length * 8),
     }),
   ])
+  // WhatsApp: con chi si parla e se e' un gruppo (campi che ci sono solo con un modulo WhatsApp).
+  const idWhatsapp = canali.filter((c) => c.channel_type === 'whatsapp').map((c) => c.id)
+  const datiWhatsapp = new Map<Id, CanaleWhatsapp>()
+  if (idWhatsapp.length) {
+    const righe = await callKw<CanaleWhatsapp[]>(server, 'discuss.channel', 'read', [
+      idWhatsapp,
+      ['whatsapp_number', 'whatsapp_partner_id'],
+    ]).catch(() => [])
+    for (const r of righe) {
+      datiWhatsapp.set(r.id, r)
+    }
+  }
   // Il nome della persona senza l'azienda davanti («ticinoWEB, Rita Ispan» → «Rita Ispan»).
-  const idPartner = [...new Set(altri.map((a) => (a.partner_id ? a.partner_id[0] : 0)).filter(Boolean))]
+  const idPartner = [
+    ...new Set(
+      [
+        ...altri.map((a) => (a.partner_id ? a.partner_id[0] : 0)),
+        ...[...datiWhatsapp.values()].map((w) => (w.whatsapp_partner_id ? w.whatsapp_partner_id[0] : 0)),
+      ].filter(Boolean),
+    ),
+  ]
   const nomi = idPartner.length
     ? await callKw<{ id: Id; name: string }[]>(server, 'res.partner', 'read', [idPartner, ['name']]).catch(() => [])
     : []
@@ -180,17 +216,26 @@ export async function conversazioni(server: string, uid: number): Promise<Conver
   return canali
     .map((c) => {
       const altro = c.channel_type === 'chat' ? altri.find((a) => a.channel_id && a.channel_id[0] === c.id) : undefined
+      const wa = c.channel_type === 'whatsapp' ? datiWhatsapp.get(c.id) : undefined
+      const gruppo = eGruppoWhatsapp(wa?.whatsapp_number)
+      const persona = altro?.partner_id || (wa && !gruppo ? wa.whatsapp_partner_id : false)
       const u = ultimo.get(c.id)
       return {
         id: c.id,
         tipo: c.channel_type,
-        nome: altro?.partner_id ? nomeDi.get(altro.partner_id[0]) || altro.partner_id[1] : c.name,
-        partnerId: altro?.partner_id ? altro.partner_id[0] : null,
+        nome: persona
+          ? nomeDi.get(persona[0]) || persona[1]
+          : c.channel_type === 'whatsapp'
+            ? nomeWhatsapp(c.name)
+            : c.name,
+        partnerId: persona ? persona[0] : null,
         nonLetti: membro.get(c.id)?.message_unread_counter || 0,
-        conta: contaPerPallino(c.channel_type, membro.get(c.id)),
+        conta: contaPerPallino(c.channel_type, membro.get(c.id), gruppo),
+        ...(c.channel_type === 'whatsapp' ? { whatsapp: { gruppo } } : {}),
         ultimo: u
           ? {
-              testo: u.body,
+              // Una foto o un vocale senza testo: «📎» al posto di una riga vuota.
+              testo: u.body || (u.attachment_ids?.length ? '📎' : ''),
               autore: u.author_id ? u.author_id[1] : '',
               data: dataOdoo(u.date),
               mio: !!u.author_id && u.author_id[0] === io,
@@ -232,12 +277,104 @@ export async function messaggiChat(server: string, uid: number, canale: Id, limi
     .reverse()
 }
 
-export async function inviaChat(server: string, canale: Id, html: string): Promise<void> {
+/**
+ * In una conversazione WhatsApp il messaggio parte come «whatsapp_message»,
+ * come fa il compositore di Odoo: con «comment» resterebbe in Odoo senza
+ * arrivare al telefono di chi lo deve leggere.
+ */
+export async function inviaChat(server: string, canale: Id, html: string, whatsapp = false): Promise<void> {
   await rpc(server, '/mail/message/post', {
     thread_model: 'discuss.channel',
     thread_id: canale,
-    post_data: { body: html, message_type: 'comment', subtype_xmlid: 'mail.mt_comment' },
+    post_data: { body: html, message_type: whatsapp ? 'whatsapp_message' : 'comment', subtype_xmlid: 'mail.mt_comment' },
   })
+}
+
+// ---------------------------------------------------------------------------
+// WhatsApp
+// ---------------------------------------------------------------------------
+
+export type InfoWhatsapp = {
+  gruppo: boolean
+  /** Il numero da chiamare (chat con una persona), con il «+». */
+  numero: string
+  partnerId: Id | null
+  /**
+   * WhatsApp di Odoo Enterprise: si scrive liberamente solo entro 24 ore
+   * dall'ultimo messaggio ricevuto. Con il connettore aperto la data e' lontana.
+   */
+  chiusa: boolean
+}
+
+/** Che conversazione e': null se non e' WhatsApp. */
+export async function infoWhatsapp(server: string, canale: Id): Promise<InfoWhatsapp | null> {
+  const [c] = await callKw<{ channel_type: string }[]>(server, 'discuss.channel', 'read', [[canale], ['channel_type']])
+  if (!c || c.channel_type !== 'whatsapp') {
+    return null
+  }
+  const [w] = await callKw<(CanaleWhatsapp & { whatsapp_channel_valid_until?: string | false })[]>(
+    server,
+    'discuss.channel',
+    'read',
+    [[canale], ['whatsapp_number', 'whatsapp_partner_id', 'whatsapp_channel_valid_until']],
+  ).catch(() => [])
+  const gruppo = eGruppoWhatsapp(w?.whatsapp_number)
+  const fino = w?.whatsapp_channel_valid_until ? dataOdoo(w.whatsapp_channel_valid_until) : null
+  return {
+    gruppo,
+    numero: !gruppo && w?.whatsapp_number ? `+${String(w.whatsapp_number).replace(/^\+/, '')}` : '',
+    partnerId: !gruppo && w?.whatsapp_partner_id ? w.whatsapp_partner_id[0] : null,
+    chiusa: !!fino && fino.getTime() < Date.now(),
+  }
+}
+
+export type StatoWhatsapp = Letture & { errori: Set<Id> }
+
+/**
+ * Le spunte dei messaggi mandati su WhatsApp, dal registro del connettore
+ * (owa.message): arrivato, letto o non partito. Senza il connettore (WhatsApp
+ * di Odoo Enterprise) restano vuote e si vede solo l'ora.
+ */
+export async function statoWhatsapp(server: string, messaggi: Id[]): Promise<StatoWhatsapp> {
+  const vuoto: StatoWhatsapp = { visto: 0, ricevuto: 0, errori: new Set() }
+  if (!messaggi.length) {
+    return vuoto
+  }
+  const righe = await callKw<{ mail_message_id: M2o; state: string }[]>(server, 'owa.message', 'search_read', [], {
+    domain: [['mail_message_id', 'in', messaggi], ['message_type', '=', 'outbound']],
+    fields: ['mail_message_id', 'state'],
+  }).catch(() => [])
+  const stato = { ...vuoto, errori: new Set<Id>() }
+  for (const r of righe) {
+    const id = r.mail_message_id ? r.mail_message_id[0] : 0
+    if (r.state === 'read' || r.state === 'replied') {
+      stato.visto = Math.max(stato.visto, id)
+    } else if (r.state === 'delivered') {
+      stato.ricevuto = Math.max(stato.ricevuto, id)
+    } else if (r.state === 'error' || r.state === 'bounced') {
+      stato.errori.add(id)
+    }
+  }
+  return stato
+}
+
+/**
+ * Apre (o crea) la conversazione WhatsApp con un contatto, come il pulsante
+ * «WhatsApp» del contatto in Odoo: restituisce l'id della conversazione.
+ */
+export async function apriWhatsappContatto(server: string, partner: Id): Promise<Id> {
+  const azione = await callKw<{ context?: { active_id?: string }; params?: { active_id?: string } }>(
+    server,
+    'res.partner',
+    'action_open_wa_discuss',
+    [[partner]],
+  )
+  const chiave = azione?.context?.active_id || azione?.params?.active_id || ''
+  const id = Number(String(chiave).replace('discuss.channel_', ''))
+  if (!id) {
+    throw new Error(t('lavoro.whatsapp.nonAperta'))
+  }
+  return id
 }
 
 /**

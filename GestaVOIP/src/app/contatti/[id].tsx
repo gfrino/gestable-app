@@ -16,7 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { t } from '../../i18n'
 import { APP, menuSalvato } from '../../odoo/capacita'
 import { creaFiglio, nomeScelta, schedaCompleta, type Completa } from '../../odoo/contatti'
-import { percorsoRecord, urlAvatar } from '../../odoo/lavoro'
+import { apriWhatsappContatto, percorsoRecord, urlAvatar } from '../../odoo/lavoro'
 import { segui } from '../../odoo/registro'
 import { AttivitaRecord } from '../../ui/AttivitaRecord'
 import { Avatar } from '../../ui/Avatar'
@@ -139,10 +139,34 @@ export default function SchedaContattoSchermata() {
   const collegamenti = trovaCollegamenti(v.website, [v.function, v.ref, v.comment, ...k.social])
   const funzione = soloLink(v.function) ? '' : v.function
   const mappa = () => void apriMappa(indirizzoUnaRiga)
+  const sms = () => apri(`sms:${numero.replace(/\s+/g, '')}`)
+
+  // Con WhatsApp in Odoo si sceglie: la chat WhatsApp in GestABLE (resta in Odoo) o un SMS.
+  function scegliMessaggio() {
+    if (!menu?.has(APP.whatsapp) || !k) {
+      sms()
+      return
+    }
+    const id = k.id
+    Alert.alert(v.name, undefined, [
+      {
+        text: t('lavoro.whatsapp.apri'),
+        onPress: () => {
+          apriWhatsappContatto(server, id)
+            .then((canale) =>
+              router.push({ pathname: '/messaggi/[id]', params: { id: String(canale), tipo: 'whatsapp', nome: v.name } }),
+            )
+            .catch((e: unknown) => Alert.alert(t('lavoro.whatsapp.nonAperta'), e instanceof Error ? e.message : String(e)))
+        },
+      },
+      { text: 'SMS', onPress: sms },
+      { text: t('comune.annulla'), style: 'cancel' },
+    ])
+  }
 
   const azioni = [
     { icona: 'call' as const, testo: t('schede.chiama'), attiva: !!numero, fai: () => chiamaNumero(sessione, numero, v.name) },
-    { icona: 'chatbubble' as const, testo: t('schede.messaggio'), attiva: !!numero, fai: () => apri(`sms:${numero.replace(/\s+/g, '')}`) },
+    { icona: 'chatbubble' as const, testo: t('schede.messaggio'), attiva: !!numero, fai: scegliMessaggio },
     { icona: 'mail' as const, testo: t('schede.email'), attiva: !!v.email, fai: () => apri(`mailto:${v.email}`) },
     { icona: 'navigate' as const, testo: t('schede.mappa'), attiva: !!indirizzoUnaRiga, fai: mappa },
   ]
