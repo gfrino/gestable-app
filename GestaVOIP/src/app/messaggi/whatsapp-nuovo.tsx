@@ -2,7 +2,7 @@
  * Nuovo messaggio WhatsApp: da quale numero di Odoo, a chi (un contatto o un
  * numero scritto a mano) e il primo messaggio. In Odoo una conversazione
  * WhatsApp nasce con il primo messaggio: lo manda il compositore di Odoo, poi
- * si apre la chat.
+ * si apre la chat. «Da» propone il numero usato l'ultima volta.
  */
 
 import Ionicons from '@expo/vector-icons/Ionicons'
@@ -23,6 +23,7 @@ import {
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { t } from '../../i18n'
+import { leggi, scrivi } from '../../odoo/archivio'
 import { cercaContatti, type Contatto } from '../../odoo/contatti'
 import { accountWhatsapp, coloreAccount, nuovoWhatsapp, urlAvatar, type AccountWhatsapp } from '../../odoo/lavoro'
 import { Avatar } from '../../ui/Avatar'
@@ -31,6 +32,9 @@ import { segnalaErrore } from '../../ui/crash'
 import { Testata } from '../../ui/Testata'
 import { raggio, spazio, useColori } from '../../ui/tema'
 import { useApp } from '../../voip/Contesto'
+
+/** Dove il telefono ricorda da quale numero WhatsApp si e' scritto l'ultima volta. */
+const ULTIMO_ACCOUNT = 'whatsapp-ultimo-account'
 
 type Destinatario = { nome: string; numero: string; contatto?: Contatto }
 
@@ -44,6 +48,7 @@ export default function NuovoWhatsapp() {
   const router = useRouter()
   const { sessione } = useApp()
   const server = sessione?.server || ''
+  const uid = sessione?.utente.uid || 0
 
   const [account, setAccount] = useState<AccountWhatsapp[] | null>(null)
   const [da, setDa] = useState<number | null>(null)
@@ -60,10 +65,12 @@ export default function NuovoWhatsapp() {
     accountWhatsapp(server)
       .then((r) => {
         setAccount(r.account)
-        setDa(r.predefinito)
+        // Il numero usato l'ultima volta da questo telefono, se e' ancora collegato; se no quello di Odoo.
+        const ultimo = leggi<number>(server, uid, ULTIMO_ACCOUNT)
+        setDa(ultimo && r.account.some((x) => x.id === ultimo) ? ultimo : r.predefinito)
       })
       .catch(() => setAccount([]))
-  }, [server])
+  }, [server, uid])
 
   // Ricerca dei contatti mentre si scrive (una pausa breve per non interrogare Odoo a ogni lettera).
   useEffect(() => {
@@ -104,6 +111,7 @@ export default function NuovoWhatsapp() {
         numero: a.contatto ? undefined : a.numero,
         testo: corpo,
       })
+      scrivi(server, uid, ULTIMO_ACCOUNT, da)
       router.replace({ pathname: '/messaggi/[id]', params: { id: String(canale), tipo: 'whatsapp', nome: a.nome } })
     } catch (e) {
       segnalaErrore(e instanceof Error ? e : new Error(String(e)), 'whatsapp: nuovo')
