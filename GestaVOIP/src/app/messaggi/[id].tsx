@@ -25,6 +25,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { loc, t, tn } from '../../i18n'
 import {
   altroNellaChat,
+  coloreAccount,
   infoWhatsapp,
   inviaChat,
   letture,
@@ -37,7 +38,7 @@ import {
   type Letture,
   type MessaggioChat,
 } from '../../odoo/lavoro'
-import { VERDE_WHATSAPP } from '../../ui/BadgeWhatsapp'
+import { PillolaAccount, VERDE_WHATSAPP } from '../../ui/BadgeWhatsapp'
 import { conTelefono } from '../../odoo/sessione'
 import { chiamaNumero } from '../../ui/chiama'
 import { AURORA, AURORA_CHIARA } from '../../ui/odooIniettato'
@@ -244,7 +245,7 @@ export default function Conversazione() {
               ? nome || t('lavoro.chat.chat')
               : `# ${nome || t('lavoro.chat.canale')}`
         }
-        sottotitolo={wa ? [t('lavoro.whatsapp.app'), wa.account, wa.numero].filter(Boolean).join(' · ') : undefined}
+        sottotitolo={wa ? [t('lavoro.whatsapp.app'), wa.numero].filter(Boolean).join(' · ') : undefined}
         destra={
           chiamata ? (
             <Pressable
@@ -259,6 +260,11 @@ export default function Conversazione() {
           ) : undefined
         }
       />
+      {wa?.account ? (
+        <View style={s.account}>
+          <PillolaAccount nome={wa.account} colore={coloreAccount(wa.account)} piena />
+        </View>
+      ) : null}
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         {!messaggi ? (
           <Caricamento style={{ marginTop: spazio.xxl }} />
@@ -434,6 +440,7 @@ const s = StyleSheet.create({
   senzaReteTesto: { fontSize: 13, fontWeight: '600' },
   scrivi: { flexDirection: 'row', alignItems: 'flex-end', gap: spazio.s, padding: spazio.s, borderTopWidth: StyleSheet.hairlineWidth },
   campo: { flex: 1, minHeight: 42, maxHeight: 130, borderWidth: 1, borderRadius: 21, paddingHorizontal: 16, paddingTop: 11, paddingBottom: 10, fontSize: 16 },
+  account: { alignItems: 'center', paddingTop: spazio.s },
   chiusa: { flexDirection: 'row', alignItems: 'flex-start', gap: spazio.s, padding: spazio.m, borderTopWidth: StyleSheet.hairlineWidth },
   chiusaTesto: { flex: 1, fontSize: 14, lineHeight: 19 },
   invia: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },

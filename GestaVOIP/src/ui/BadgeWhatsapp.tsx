@@ -5,7 +5,7 @@
 
 import Ionicons from '@expo/vector-icons/Ionicons'
 import type { ReactNode } from 'react'
-import { StyleSheet, View } from 'react-native'
+import { StyleSheet, Text, View } from 'react-native'
 import { t } from '../i18n'
 import { useColori } from './tema'
 
@@ -33,4 +33,20 @@ export function ConBadgeWhatsapp({ children, lato = 50, attivo = true }: { child
 
 const s = StyleSheet.create({
   badge: { position: 'absolute', right: -3, bottom: -3, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+})
+
+/** Il numero WhatsApp di Odoo da cui passa una chat, in una pillola del suo colore. */
+export function PillolaAccount({ nome, colore, piena = false }: { nome: string; colore: string; piena?: boolean }) {
+  return (
+    <View style={[sp.pillola, { backgroundColor: piena ? colore : `${colore}22`, borderColor: `${colore}55` }]}>
+      <Text style={[sp.pillolaTesto, { color: piena ? '#FFFFFF' : colore }]} numberOfLines={1}>
+        {nome}
+      </Text>
+    </View>
+  )
+}
+
+const sp = StyleSheet.create({
+  pillola: { flexShrink: 1, paddingHorizontal: 8, height: 20, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, justifyContent: 'center' },
+  pillolaTesto: { fontSize: 11, fontWeight: '700' },
 })

@@ -651,3 +651,70 @@ export async function contatori(server: string, uid: number): Promise<Contatori>
 export function percorsoRecord(modello: string, id: Id): string {
   return `/web#model=${encodeURIComponent(modello)}&id=${id}&view_type=form`
 }
+
+/** Il colore della pillola di un numero WhatsApp di Odoo: sempre lo stesso per lo stesso nome. */
+const COLORI_ACCOUNT = ['#2563EB', '#D97706', '#7C3AED', '#DB2777', '#0891B2', '#059669', '#DC2626', '#4F46E5']
+export function coloreAccount(nome: string): string {
+  let h = 0
+  for (const ch of nome) {
+    h = (h * 31 + ch.charCodeAt(0)) >>> 0
+  }
+  return COLORI_ACCOUNT[h % COLORI_ACCOUNT.length]
+}
+
+export type AccountWhatsapp = { id: Id; nome: string }
+
+/**
+ * I numeri WhatsApp di Odoo collegati da cui si puo' scrivere, e quello
+ * proposto (il «WhatsApp predefinito» delle impostazioni, come nel compositore di Odoo).
+ */
+export async function accountWhatsapp(server: string): Promise<{ account: AccountWhatsapp[]; predefinito: Id | null }> {
+  const [righe, base] = await Promise.all([
+    callKw<{ id: Id; display_name: string }[]>(server, 'owa.account', 'search_read', [], {
+      domain: [['session_state', '=', 'connected']],
+      fields: ['display_name'],
+      order: 'id asc',
+    }),
+    callKw<{ wa_account_id?: Id | false }>(server, 'owa.composer', 'default_get', [['wa_account_id']]).catch(() => ({}) as { wa_account_id?: Id | false }),
+  ])
+  const account = righe.map((r) => ({ id: r.id, nome: r.display_name }))
+  const p = base.wa_account_id || null
+  return { account, predefinito: p && account.some((a) => a.id === p) ? p : account[0]?.id || null }
+}
+
+/**
+ * Primo messaggio WhatsApp a un contatto o a un numero, dal numero scelto:
+ * passa dal compositore di Odoo (owa.composer), che crea la conversazione (e
+ * il contatto, per un numero nuovo) e manda il messaggio. Restituisce l'id
+ * della conversazione, per aprirla.
+ */
+export async function nuovoWhatsapp(
+  server: string,
+  dati: { account: Id; partner?: { id: Id; telefono: string; cellulare: string }; numero?: string; testo: string },
+): Promise<Id> {
+  // Il compositore usa il «telefono» del contatto: con il solo cellulare si passa il numero.
+  const valori: Record<string, unknown> = { wa_account_id: dati.account, body: dati.testo }
+  let numero = dati.numero || ''
+  if (dati.partner?.telefono) {
+    valori.partner_ids = [[6, 0, [dati.partner.id]]]
+    numero = dati.partner.telefono
+  } else {
+    numero = dati.partner?.cellulare || numero
+    valori.phone_input = numero
+  }
+  const id = await callKw<Id>(server, 'owa.composer', 'create', [valori])
+  await callKw(server, 'owa.composer', 'action_send', [[id]])
+  // La conversazione appena creata (o quella che c'era gia') su quel numero WhatsApp.
+  const cifre = numero.replace(/\D/g, '').slice(-8)
+  const base = [['channel_type', '=', 'whatsapp'], ['owa_account_id', '=', dati.account]]
+  const cerca = (dominio: unknown[]) =>
+    callKw<{ id: Id }[]>(server, 'discuss.channel', 'search_read', [], { domain: dominio, fields: ['id'], order: 'id desc', limit: 1 })
+  let trovati = dati.partner ? await cerca([...base, ['whatsapp_partner_id', '=', dati.partner.id]]) : []
+  if (!trovati.length && cifre) {
+    trovati = await cerca([...base, ['whatsapp_number', 'ilike', cifre]])
+  }
+  if (!trovati.length) {
+    throw new Error(t('lavoro.whatsapp.nonAperta'))
+  }
+  return trovati[0].id
+}

@@ -10,6 +10,7 @@ import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'rea
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { t } from '../../i18n'
 import {
+  coloreAccount,
   conversazioni,
   postaInArrivo,
   quanteNotifiche,
@@ -29,10 +30,12 @@ import { raggio, spazio, useColori } from '../../ui/tema'
 import { useApp } from '../../voip/Contesto'
 import { leggi, scrivi } from '../../odoo/archivio'
 import { Caricamento } from '../../ui/Caricamento'
-import { ConBadgeWhatsapp, VERDE_WHATSAPP } from '../../ui/BadgeWhatsapp'
+import { ConBadgeWhatsapp, PillolaAccount, VERDE_WHATSAPP } from '../../ui/BadgeWhatsapp'
+import { APP, menuSalvato } from '../../odoo/capacita'
 import Ionicons from '@expo/vector-icons/Ionicons'
 
 type Vista = 'chat' | 'notifiche'
+type FiltroChat = 'tutte' | 'odoo' | 'whatsapp'
 
 export default function Messaggi() {
   const c = useColori()
@@ -42,14 +45,14 @@ export default function Messaggi() {
   const [vista, setVista] = useState<Vista>('chat')
   // «/messaggi?filtro=whatsapp» (dall'app WhatsApp della scheda GestABLE) apre solo le chat WhatsApp.
   const { filtro } = useLocalSearchParams<{ filtro?: string }>()
-  const [soloWhatsapp, setSoloWhatsapp] = useState(filtro === 'whatsapp')
+  const [filtroChat, setFiltroChat] = useState<FiltroChat>(filtro === 'whatsapp' ? 'whatsapp' : 'tutte')
   // La scheda resta montata: se si torna qui dall'app WhatsApp, il filtro si riaccende.
   const [filtroVisto, setFiltroVisto] = useState(filtro)
   if (filtro !== filtroVisto) {
     setFiltroVisto(filtro)
     if (filtro === 'whatsapp') {
       setVista('chat')
-      setSoloWhatsapp(true)
+      setFiltroChat('whatsapp')
     }
   }
   const [copia] = useState(() =>
@@ -124,14 +127,28 @@ export default function Messaggi() {
   const nonLettiChat = (chat || []).filter((x) => x.nonLetti > 0 && x.conta !== false).length
   const conWhatsapp = (chat || []).some((x) => x.whatsapp)
   const nonLettiWhatsapp = (chat || []).filter((x) => x.whatsapp && x.nonLetti > 0 && x.conta !== false).length
-  const chatVisibili = chat && soloWhatsapp && conWhatsapp ? chat.filter((x) => x.whatsapp) : chat
+  const nonLettiOdoo = (chat || []).filter((x) => !x.whatsapp && x.nonLetti > 0 && x.conta !== false).length
+  const chatVisibili =
+    chat && conWhatsapp && filtroChat !== 'tutte' ? chat.filter((x) => (filtroChat === 'whatsapp') === !!x.whatsapp) : chat
+  // Il + per scrivere a qualcuno su WhatsApp: con il modulo in Odoo o se ci sono gia' chat WhatsApp.
+  const puoWhatsapp = conWhatsapp || !!menuSalvato(server, uid)?.has(APP.whatsapp)
 
   return (
     <SafeAreaView style={[s.pagina, { backgroundColor: c.sfondo }]} edges={['top', 'left', 'right']}>
       <Testata
         titolo={t('lavoro.messaggi.titolo')}
         destra={
-          vista === 'notifiche' && notifiche?.length ? (
+          vista === 'chat' && puoWhatsapp ? (
+            <Pressable
+              onPress={() => router.push('/messaggi/whatsapp-nuovo')}
+              hitSlop={10}
+              style={({ pressed }) => [s.piu, { backgroundColor: VERDE_WHATSAPP, opacity: pressed ? 0.8 : 1 }]}
+              accessibilityRole="button"
+              accessibilityLabel={t('lavoro.whatsapp.nuovo')}
+            >
+              <Ionicons name="add" size={24} color="#FFFFFF" />
+            </Pressable>
+          ) : vista === 'notifiche' && notifiche?.length ? (
             <Pressable onPress={tutteLette} hitSlop={10} style={s.azione} accessibilityRole="button">
               <Text style={[s.azioneTesto, { color: c.primario }]} numberOfLines={1}>
                 {t('lavoro.messaggi.tutteLette')}
@@ -164,12 +181,14 @@ export default function Messaggi() {
 
       {vista === 'chat' && conWhatsapp ? (
         <View style={s.filtri} accessibilityRole="tablist">
-          {[false, true].map((wa) => {
-            const attivo = soloWhatsapp === wa
+          {(['tutte', 'odoo', 'whatsapp'] as FiltroChat[]).map((f) => {
+            const attivo = filtroChat === f
+            const wa = f === 'whatsapp'
+            const n = f === 'whatsapp' ? nonLettiWhatsapp : f === 'odoo' ? nonLettiOdoo : 0
             return (
               <Pressable
-                key={String(wa)}
-                onPress={() => setSoloWhatsapp(wa)}
+                key={f}
+                onPress={() => setFiltroChat(f)}
                 style={({ pressed }) => [
                   s.filtro,
                   { backgroundColor: attivo ? (wa ? VERDE_WHATSAPP : c.primario) : c.superficie, opacity: pressed ? 0.8 : 1 },
@@ -178,9 +197,10 @@ export default function Messaggi() {
                 accessibilityState={{ selected: attivo }}
               >
                 {wa ? <Ionicons name="logo-whatsapp" size={15} color={attivo ? '#FFFFFF' : VERDE_WHATSAPP} /> : null}
+                {f === 'odoo' ? <Ionicons name="chatbubbles" size={14} color={attivo ? '#FFFFFF' : c.primario} /> : null}
                 <Text style={[s.filtroTesto, { color: attivo ? '#FFFFFF' : c.testo2 }]} numberOfLines={1}>
-                  {wa ? t('lavoro.whatsapp.app') : t('lavoro.messaggi.tutte')}
-                  {wa && nonLettiWhatsapp ? ` · ${nonLettiWhatsapp}` : ''}
+                  {wa ? t('lavoro.whatsapp.app') : f === 'odoo' ? t('lavoro.messaggi.odoo') : t('lavoro.messaggi.tutte')}
+                  {n ? ` · ${n}` : ''}
                 </Text>
               </Pressable>
             )
@@ -226,9 +246,9 @@ export default function Messaggi() {
                       {item.tipo === 'chat' || item.whatsapp ? item.nome : `# ${item.nome}`}
                     </Text>
                     {item.whatsapp?.account ? (
-                      <Text style={[s.account, { color: c.testo3 }]} numberOfLines={1}>
-                        {item.whatsapp.account}
-                      </Text>
+                      <View style={s.account}>
+                        <PillolaAccount nome={item.whatsapp.account} colore={coloreAccount(item.whatsapp.account)} />
+                      </View>
                     ) : null}
                     <Text style={[s.ora, { color: item.nonLetti ? c.primario : c.testo3 }]}>
                       {quandoBreve(item.ultimo?.data || null)}
@@ -306,7 +326,8 @@ const s = StyleSheet.create({
   rigaSopra: { flexDirection: 'row', alignItems: 'center', gap: spazio.s },
   rigaTitolo: { flex: 1, fontSize: 16 },
   ora: { fontSize: 12, fontVariant: ['tabular-nums'] },
-  account: { fontSize: 12, maxWidth: '38%' },
+  account: { maxWidth: '42%' },
+  piu: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   anteprima: { flex: 1, fontSize: 14, lineHeight: 19 },
   filtri: { flexDirection: 'row', gap: spazio.s, paddingHorizontal: spazio.l, paddingBottom: spazio.s },
   filtro: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 14, height: 32, borderRadius: 16 },

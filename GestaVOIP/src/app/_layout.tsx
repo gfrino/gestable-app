@@ -46,6 +46,7 @@ function Navigazione() {
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="messaggi/index" />
           <Stack.Screen name="messaggi/[id]" />
+          <Stack.Screen name="messaggi/whatsapp-nuovo" />
           <Stack.Screen name="attivita" />
           <Stack.Screen name="spese/index" />
           <Stack.Screen name="spese/[id]" />
