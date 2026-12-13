@@ -89,7 +89,11 @@ export type Conversazione = {
   conta: boolean
   ultimo: { testo: string; autore: string; data: Date | null; mio: boolean } | null
   /** Le conversazioni WhatsApp di Odoo (open_whatsapp_connector o WhatsApp di Odoo Enterprise). */
-  whatsapp?: { gruppo: boolean }
+  /**
+   * `account`: il numero WhatsApp di Odoo da cui passa la chat («Assistenza
+   * ticinoWEB»), solo se le chat dell'utente passano da piu' di un numero.
+   */
+  whatsapp?: { gruppo: boolean; account?: string }
 }
 
 type Membro = {
@@ -192,6 +196,20 @@ export async function conversazioni(server: string, uid: number): Promise<Conver
       datiWhatsapp.set(r.id, r)
     }
   }
+  // Da quale numero WhatsApp di Odoo passa ogni chat (solo il connettore aperto ha owa_account_id).
+  const accountDi = new Map<Id, string>()
+  if (idWhatsapp.length) {
+    const righe = await callKw<{ id: Id; owa_account_id: M2o }[]>(server, 'discuss.channel', 'read', [
+      idWhatsapp,
+      ['owa_account_id'],
+    ]).catch(() => [])
+    for (const r of righe) {
+      if (r.owa_account_id) {
+        accountDi.set(r.id, r.owa_account_id[1])
+      }
+    }
+  }
+  const piuAccount = new Set(accountDi.values()).size > 1
   // Il nome della persona senza l'azienda davanti («ticinoWEB, Rita Ispan» → «Rita Ispan»).
   const idPartner = [
     ...new Set(
@@ -231,7 +249,9 @@ export async function conversazioni(server: string, uid: number): Promise<Conver
         partnerId: persona ? persona[0] : null,
         nonLetti: membro.get(c.id)?.message_unread_counter || 0,
         conta: contaPerPallino(c.channel_type, membro.get(c.id), gruppo),
-        ...(c.channel_type === 'whatsapp' ? { whatsapp: { gruppo } } : {}),
+        ...(c.channel_type === 'whatsapp'
+          ? { whatsapp: { gruppo, ...(piuAccount && accountDi.has(c.id) ? { account: accountDi.get(c.id) } : {}) } }
+          : {}),
         ultimo: u
           ? {
               // Una foto o un vocale senza testo: «📎» al posto di una riga vuota.
@@ -304,6 +324,8 @@ export type InfoWhatsapp = {
    * dall'ultimo messaggio ricevuto. Con il connettore aperto la data e' lontana.
    */
   chiusa: boolean
+  /** Il numero WhatsApp di Odoo da cui passa la chat, se in Odoo ce n'e' piu' di uno. */
+  account: string
 }
 
 /** Che conversazione e': null se non e' WhatsApp. */
@@ -320,7 +342,14 @@ export async function infoWhatsapp(server: string, canale: Id): Promise<InfoWhat
   ).catch(() => [])
   const gruppo = eGruppoWhatsapp(w?.whatsapp_number)
   const fino = w?.whatsapp_channel_valid_until ? dataOdoo(w.whatsapp_channel_valid_until) : null
+  // Connettore aperto: il nome del numero da cui passa, se ce n'e' piu' di uno.
+  const [a, quanti] = await Promise.all([
+    callKw<{ owa_account_id: M2o }[]>(server, 'discuss.channel', 'read', [[canale], ['owa_account_id']]).catch(() => []),
+    callKw<number>(server, 'owa.account', 'search_count', [[]]).catch(() => 0),
+  ])
+  const account = quanti > 1 && a[0]?.owa_account_id ? a[0].owa_account_id[1] : ''
   return {
+    account,
     gruppo,
     numero: !gruppo && w?.whatsapp_number ? `+${String(w.whatsapp_number).replace(/^\+/, '')}` : '',
     partnerId: !gruppo && w?.whatsapp_partner_id ? w.whatsapp_partner_id[0] : null,

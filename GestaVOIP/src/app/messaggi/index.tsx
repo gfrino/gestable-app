@@ -225,6 +225,11 @@ export default function Messaggi() {
                     >
                       {item.tipo === 'chat' || item.whatsapp ? item.nome : `# ${item.nome}`}
                     </Text>
+                    {item.whatsapp?.account ? (
+                      <Text style={[s.account, { color: c.testo3 }]} numberOfLines={1}>
+                        {item.whatsapp.account}
+                      </Text>
+                    ) : null}
                     <Text style={[s.ora, { color: item.nonLetti ? c.primario : c.testo3 }]}>
                       {quandoBreve(item.ultimo?.data || null)}
                     </Text>
@@ -301,6 +306,7 @@ const s = StyleSheet.create({
   rigaSopra: { flexDirection: 'row', alignItems: 'center', gap: spazio.s },
   rigaTitolo: { flex: 1, fontSize: 16 },
   ora: { fontSize: 12, fontVariant: ['tabular-nums'] },
+  account: { fontSize: 12, maxWidth: '38%' },
   anteprima: { flex: 1, fontSize: 14, lineHeight: 19 },
   filtri: { flexDirection: 'row', gap: spazio.s, paddingHorizontal: spazio.l, paddingBottom: spazio.s },
   filtro: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 14, height: 32, borderRadius: 16 },

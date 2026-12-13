@@ -244,7 +244,7 @@ export default function Conversazione() {
               ? nome || t('lavoro.chat.chat')
               : `# ${nome || t('lavoro.chat.canale')}`
         }
-        sottotitolo={wa ? (wa.numero ? `${t('lavoro.whatsapp.app')} · ${wa.numero}` : t('lavoro.whatsapp.app')) : undefined}
+        sottotitolo={wa ? [t('lavoro.whatsapp.app'), wa.account, wa.numero].filter(Boolean).join(' · ') : undefined}
         destra={
           chiamata ? (
             <Pressable
