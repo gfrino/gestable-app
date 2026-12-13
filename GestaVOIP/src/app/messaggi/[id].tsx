@@ -12,7 +12,9 @@ import {
   Alert,
   AppState,
   FlatList,
+  Image,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -22,7 +24,9 @@ import {
   View,
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { loc, t, tn } from '../../i18n'
+import { WebView } from 'react-native-webview'
+import { Foglio } from '../../ui/Foglio'
+import { loc, t } from '../../i18n'
 import {
   altroNellaChat,
   coloreAccount,
@@ -36,7 +40,10 @@ import {
   statoWhatsapp,
   type InfoWhatsapp,
   type Letture,
+  type AllegatoChat,
   type MessaggioChat,
+  urlFileAllegato,
+  urlImmagineAllegato,
 } from '../../odoo/lavoro'
 import { PillolaAccount, VERDE_WHATSAPP } from '../../ui/BadgeWhatsapp'
 import { conTelefono } from '../../odoo/sessione'
@@ -92,6 +99,9 @@ export default function Conversazione() {
   const [nonPartiti, setNonPartiti] = useState<Set<number>>(new Set())
   // Chat a due: chi chiamare (interno del collega o il suo numero).
   const [chiamata, setChiamata] = useState<{ numero: string; nome: string } | null>(null)
+  // Foto aperta a schermo intero, o file (PDF, vocale, video) aperto in un foglio.
+  const [foto, setFoto] = useState<AllegatoChat | null>(null)
+  const [file, setFile] = useState<AllegatoChat | null>(null)
   const lista = useRef<FlatList<MessaggioChat>>(null)
   const server = sessione?.server || ''
   const uid = sessione?.utente.uid || 0
@@ -305,11 +315,40 @@ export default function Conversazione() {
                       {corpo ? (
                         <Text style={[s.testo, { color: item.mio ? c.primarioTesto : c.testo }]}>{corpo}</Text>
                       ) : null}
-                      {item.allegati ? (
+                      {item.illeggibile ? (
                         <Text style={[s.allegato, { color: item.mio ? c.primarioTesto : c.testo2 }]}>
-                          {tn('lavoro.chat.allegati', item.allegati)}
+                          {t('lavoro.chat.illeggibile')}
                         </Text>
                       ) : null}
+                      {item.allegati.map((a) =>
+                        a.tipo.startsWith('image/') ? (
+                          <Pressable
+                            key={a.id}
+                            onPress={() => setFoto(a)}
+                            accessibilityRole="imagebutton"
+                            accessibilityLabel={t('lavoro.chat.foto')}
+                            style={s.fotoTocco}
+                          >
+                            <Image
+                              source={{ uri: urlImmagineAllegato(server, a.id, 600) }}
+                              style={[s.foto, { backgroundColor: item.mio ? 'rgba(255,255,255,0.18)' : c.superficie2 }]}
+                              resizeMode="cover"
+                            />
+                          </Pressable>
+                        ) : (
+                          <Pressable
+                            key={a.id}
+                            onPress={() => setFile(a)}
+                            accessibilityRole="button"
+                            style={[s.file, { backgroundColor: item.mio ? 'rgba(255,255,255,0.18)' : c.superficie2 }]}
+                          >
+                            <Ionicons name={iconaFile(a.tipo)} size={20} color={item.mio ? c.primarioTesto : c.primario} />
+                            <Text style={[s.fileNome, { color: item.mio ? c.primarioTesto : c.testo }]} numberOfLines={1}>
+                              {a.nome || t('lavoro.chat.file')}
+                            </Text>
+                          </Pressable>
+                        ),
+                      )}
                       <View style={s.piede}>
                         <Text style={[s.ora, { color: item.mio ? c.primarioTesto : c.testo3 }]}>
                           {item.data ? oraBreve(item.data) : null}
@@ -376,8 +415,38 @@ export default function Conversazione() {
         </View>
         )}
       </KeyboardAvoidingView>
+      <Modal visible={foto !== null} animationType="fade" onRequestClose={() => setFoto(null)} supportedOrientations={['portrait', 'landscape']}>
+        <Pressable style={s.schermoNero} onPress={() => setFoto(null)} accessibilityLabel={t('comune.chiudi')}>
+          {foto ? <Image source={{ uri: urlImmagineAllegato(server, foto.id, 1600) }} style={StyleSheet.absoluteFill} resizeMode="contain" /> : null}
+          <View style={s.chiudiFoto}>
+            <Ionicons name="close" size={26} color="#fff" />
+          </View>
+        </Pressable>
+      </Modal>
+      <Foglio aperto={file !== null} titolo={file?.nome || t('lavoro.chat.file')} chiudi={() => setFile(null)} fatto={t('comune.chiudi')}>
+        {file ? (
+          // Il file si apre con la sessione di Odoo del telefono (cookie condivisi, come la scheda Odoo).
+          <WebView
+            source={{ uri: urlFileAllegato(server, file.id) }}
+            sharedCookiesEnabled
+            thirdPartyCookiesEnabled
+            allowsInlineMediaPlayback
+            startInLoadingState
+            renderLoading={() => <Caricamento style={StyleSheet.absoluteFill} />}
+            style={{ flex: 1, backgroundColor: c.sfondo }}
+          />
+        ) : null}
+      </Foglio>
     </SafeAreaView>
   )
+}
+
+/** Icona di un file allegato secondo il tipo. */
+function iconaFile(tipo: string): keyof typeof Ionicons.glyphMap {
+  if (tipo.startsWith('audio/')) return 'mic'
+  if (tipo.startsWith('video/')) return 'videocam'
+  if (tipo === 'application/pdf') return 'document-text'
+  return 'document-attach'
 }
 
 /** Il motivo vero di un errore, per il registro: il messaggio all'utente resta semplice. */
@@ -432,6 +501,12 @@ const s = StyleSheet.create({
   autore: { fontSize: 13, fontWeight: '700', marginBottom: 2 },
   testo: { fontSize: 16, lineHeight: 21 },
   allegato: { fontSize: 13, marginTop: 4, fontStyle: 'italic' },
+  fotoTocco: { marginTop: 4 },
+  foto: { width: 230, height: 230, borderRadius: 14 },
+  file: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4, paddingHorizontal: 10, paddingVertical: 9, borderRadius: 12, maxWidth: 240 },
+  fileNome: { fontSize: 14, fontWeight: '600', flexShrink: 1 },
+  schermoNero: { flex: 1, backgroundColor: '#000' },
+  chiudiFoto: { position: 'absolute', top: 54, right: 18, width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.18)', alignItems: 'center', justifyContent: 'center' },
   piede: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-end', gap: 4, marginTop: 2, minHeight: 21 },
   ora: { fontSize: 12, opacity: 0.8 },
   spunte: { marginRight: -3, marginVertical: -2 },

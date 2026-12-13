@@ -255,7 +255,8 @@ export async function conversazioni(server: string, uid: number): Promise<Conver
         ultimo: u
           ? {
               // Una foto o un vocale senza testo: «📎» al posto di una riga vuota.
-              testo: u.body || (u.attachment_ids?.length ? '📎' : ''),
+              // Il segnaposto del connettore WhatsApp («[text message]») non dice niente: «💬».
+              testo: segnapostoWhatsapp(u.body) ? '💬' : u.body || (u.attachment_ids?.length ? '📎' : ''),
               autore: u.author_id ? u.author_id[1] : '',
               data: dataOdoo(u.date),
               mio: !!u.author_id && u.author_id[0] === io,
@@ -273,7 +274,25 @@ export type MessaggioChat = {
   autoreId: Id | null
   data: Date | null
   mio: boolean
-  allegati: number
+  allegati: AllegatoChat[]
+  /** Il connettore WhatsApp ha ricevuto il messaggio ma non ne ha letto il contenuto («[text message]»). */
+  illeggibile: boolean
+}
+
+export type AllegatoChat = { id: Id; nome: string; tipo: string }
+
+/** «[text message]», «[poll message]»…: il segnaposto del connettore WhatsApp quando non legge il contenuto. */
+export function segnapostoWhatsapp(html: string): boolean {
+  return /^\s*(<[^>]+>\s*)*\[[a-z_]+ message\]\s*(<\/[^>]+>\s*)*$/i.test(html || '')
+}
+
+/** Immagine di un allegato, ridotta alla larghezza chiesta (la sessione di Odoo del telefono apre il file). */
+export function urlImmagineAllegato(server: string, id: Id, larghezza = 900): string {
+  return `${server}/web/image/${id}?width=${larghezza}`
+}
+
+export function urlFileAllegato(server: string, id: Id): string {
+  return `${server}/web/content/${id}`
 }
 
 export async function messaggiChat(server: string, uid: number, canale: Id, limite = 60): Promise<MessaggioChat[]> {
@@ -284,15 +303,25 @@ export async function messaggiChat(server: string, uid: number, canale: Id, limi
     order: 'id desc',
     limit: limite,
   })
+  // Nome e tipo degli allegati in una sola lettura, per mostrare le foto nella chat.
+  const ids = righe.flatMap((m) => m.attachment_ids || [])
+  const info = new Map<Id, AllegatoChat>()
+  if (ids.length) {
+    const file = await callKw<{ id: Id; name: string; mimetype: string | false }[]>(server, 'ir.attachment', 'read', [ids, ['name', 'mimetype']]).catch(
+      () => [],
+    )
+    for (const f of file) info.set(f.id, { id: f.id, nome: f.name || '', tipo: f.mimetype || '' })
+  }
   return righe
     .map((m) => ({
       id: m.id,
-      testo: m.body,
+      testo: segnapostoWhatsapp(m.body) ? '' : m.body,
       autore: m.author_id ? m.author_id[1] : '',
       autoreId: m.author_id ? m.author_id[0] : null,
       data: dataOdoo(m.date),
       mio: !!m.author_id && m.author_id[0] === io,
-      allegati: m.attachment_ids?.length || 0,
+      allegati: (m.attachment_ids || []).map((id) => info.get(id) || { id, nome: '', tipo: '' }),
+      illeggibile: segnapostoWhatsapp(m.body),
     }))
     .reverse()
 }
