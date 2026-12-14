@@ -150,6 +150,15 @@ public class GestableNativoModule: Module {
       CarPlayPonte.shared.aggiorna(d.dati())
     }.runOnQueue(.main)
 
+    /// Password: copia solo su questo telefono (niente Appunti condivisi con il Mac)
+    /// e sparisce dagli Appunti dopo `secondi`.
+    AsyncFunction("copiaSegreta") { (testo: String, secondi: Double) in
+      UIPasteboard.general.setItems(
+        [[UIPasteboard.typeAutomatic: testo]],
+        options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(max(10, secondi))]
+      )
+    }.runOnQueue(.main)
+
     /// Spese: scanner degli scontrini (o una foto dalla galleria dove non c'e' la fotocamera).
     Function("scannerScontrini") { () -> Bool in
       return ScontrinoScanner.scannerDisponibile

@@ -76,6 +76,7 @@ type Modulo = {
   leggiTestoScontrino?(pagine: string[]): Promise<string[]>
   aiScontriniDisponibile?(): boolean
   analizzaScontrino?(testo: string, categorie: string[]): Promise<DatiScontrinoAI | null>
+  copiaSegreta?(testo: string, secondi: number): Promise<void>
   addListener<K extends keyof Eventi>(nome: K, fn: Eventi[K]): EventSubscription
 }
 
@@ -142,4 +143,22 @@ export async function analizzaScontrinoAI(testo: string, categorie: string[]): P
 export function ascolta<K extends keyof Eventi>(nome: K, fn: Eventi[K]): () => void {
   const sub = modulo?.addListener(nome, fn)
   return () => sub?.remove()
+}
+
+/**
+ * Copia una password solo su questo iPhone (non va negli Appunti del Mac) e la
+ * toglie dagli Appunti dopo `secondi`. false se la build non lo sa fare.
+ */
+export const copiaSegretaNativaPossibile = typeof modulo?.copiaSegreta === 'function'
+
+export async function copiaSegretaNativa(testo: string, secondi: number): Promise<boolean> {
+  if (!modulo?.copiaSegreta) {
+    return false
+  }
+  try {
+    await modulo.copiaSegreta(testo, secondi)
+    return true
+  } catch {
+    return false
+  }
 }

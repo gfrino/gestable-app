@@ -66,6 +66,9 @@ function Navigazione() {
           <Stack.Screen name="fatturazione/pagamento/[id]" />
           <Stack.Screen name="presenze/index" />
           <Stack.Screen name="presenze/[id]" />
+          <Stack.Screen name="password/index" />
+          <Stack.Screen name="password/[id]" />
+          <Stack.Screen name="password/modifica" options={{ presentation: 'modal' }} />
           <Stack.Screen name="fp/index" />
           <Stack.Screen name="fp/elenco" />
           <Stack.Screen name="fp/[id]" />
