@@ -109,7 +109,7 @@ export default function SchedaGestable() {
     ...(nativo && (presenze || menu?.has(APP.presenze))
       ? [{ chiave: 'presenze', nome: t('presenze.app'), percorso: '/presenze' as Href, immagine: iconaPresenze(server) }]
       : []),
-    ...(nativo && menu?.has(APP.password) ? [{ chiave: 'password', nome: t('password.app'), percorso: '/password' as Href, immagine: iconaPassword(server) }] : []),
+    ...(nativo && menu?.has(APP.passwords) ? [{ chiave: 'password', nome: t('password.app'), percorso: '/password' as Href, immagine: iconaPassword(server) }] : []),
   ]
 
   // Nell'ordine scelto dall'utente; le app nuove in fondo, nell'ordine di sempre.
