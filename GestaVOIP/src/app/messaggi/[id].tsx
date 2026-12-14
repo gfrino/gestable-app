@@ -12,6 +12,7 @@ import {
   Alert,
   AppState,
   FlatList,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -22,8 +23,19 @@ import {
   View,
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { loc, t, tn } from '../../i18n'
-import { altroNellaChat, inviaChat, letture, messaggiChat, numeroDelPartner, segnaLetta, type Letture, type MessaggioChat } from '../../odoo/lavoro'
+import { WebView } from 'react-native-webview'
+import { loc, t } from '../../i18n'
+import {
+  altroNellaChat,
+  inviaChat,
+  letture,
+  messaggiChat,
+  numeroDelPartner,
+  segnaLetta,
+  type AllegatoChat,
+  type Letture,
+  type MessaggioChat,
+} from '../../odoo/lavoro'
 import { conTelefono } from '../../odoo/sessione'
 import { chiamaNumero } from '../../ui/chiama'
 import { AURORA, AURORA_CHIARA } from '../../ui/odooIniettato'
@@ -37,6 +49,7 @@ import { Testata } from '../../ui/Testata'
 import { spazio, useColori } from '../../ui/tema'
 import { useApp } from '../../voip/Contesto'
 import { Caricamento } from '../../ui/Caricamento'
+import { Foglio } from '../../ui/Foglio'
 
 function giorno(d: Date | null): string {
   if (!d) {
@@ -75,6 +88,8 @@ export default function Conversazione() {
   // Chat a due: chi chiamare (interno del collega o il suo numero).
   const [chiamata, setChiamata] = useState<{ numero: string; nome: string } | null>(null)
   const lista = useRef<FlatList<MessaggioChat>>(null)
+  // L'allegato aperto a tutto schermo (foto, PDF, audio...).
+  const [aperto, setAperto] = useState<AllegatoChat | null>(null)
   const server = sessione?.server || ''
   const uid = sessione?.utente.uid || 0
 
@@ -249,10 +264,12 @@ export default function Conversazione() {
                       {corpo ? (
                         <Text style={[s.testo, { color: item.mio ? c.primarioTesto : c.testo }]}>{corpo}</Text>
                       ) : null}
-                      {item.allegati ? (
-                        <Text style={[s.allegato, { color: item.mio ? c.primarioTesto : c.testo2 }]}>
-                          {tn('lavoro.chat.allegati', item.allegati)}
-                        </Text>
+                      {item.allegati.length ? (
+                        <View style={s.allegati}>
+                          {item.allegati.map((a) => (
+                            <Allegato key={a.id} a={a} server={server} mio={item.mio} apri={() => setAperto(a)} />
+                          ))}
+                        </View>
                       ) : null}
                       <View style={s.piede}>
                         <Text style={[s.ora, { color: item.mio ? c.primarioTesto : c.testo3 }]}>
@@ -304,7 +321,69 @@ export default function Conversazione() {
           </Pressable>
         </View>
       </KeyboardAvoidingView>
+
+      <Foglio aperto={aperto !== null} titolo={aperto ? nomeAllegato(aperto) : ''} chiudi={() => setAperto(null)} fatto={t('comune.chiudi')}>
+        {aperto ? (
+          <WebView
+            source={{ uri: `${server}/web/content/${aperto.id}` }}
+            sharedCookiesEnabled
+            thirdPartyCookiesEnabled
+            allowsInlineMediaPlayback
+            mediaPlaybackRequiresUserAction={false}
+            startInLoadingState
+            renderLoading={() => <Caricamento style={StyleSheet.absoluteFill} />}
+            style={{ flex: 1, backgroundColor: c.sfondo }}
+          />
+        ) : null}
+      </Foglio>
     </SafeAreaView>
+  )
+}
+
+function nomeAllegato(a: AllegatoChat): string {
+  if (a.nome) {
+    return a.nome
+  }
+  return a.tipo.startsWith('audio/') ? t('lavoro.chat.audio') : t('lavoro.chat.allegato')
+}
+
+function iconaAllegato(tipo: string): keyof typeof Ionicons.glyphMap {
+  if (tipo.startsWith('audio/')) {
+    return 'mic'
+  }
+  if (tipo.startsWith('video/')) {
+    return 'videocam'
+  }
+  if (tipo === 'application/pdf') {
+    return 'document-text'
+  }
+  return 'document-attach'
+}
+
+/** Nella bolla: la foto in anteprima, gli altri file come una riga con icona e nome. Un tocco li apre. */
+function Allegato({ a, server, mio, apri }: { a: AllegatoChat; server: string; mio: boolean; apri: () => void }) {
+  const c = useColori()
+  const nome = nomeAllegato(a)
+  if (a.tipo.startsWith('image/')) {
+    return (
+      <Pressable onPress={apri} accessibilityRole="imagebutton" accessibilityLabel={nome}>
+        <Image source={{ uri: `${server}/web/image/${a.id}?width=480` }} style={[s.foto, { backgroundColor: c.superficie2 }]} />
+      </Pressable>
+    )
+  }
+  const colore = mio ? c.primarioTesto : c.primario
+  return (
+    <Pressable
+      onPress={apri}
+      style={({ pressed }) => [s.file, { backgroundColor: mio ? 'rgba(255,255,255,0.18)' : c.superficie2, opacity: pressed ? 0.7 : 1 }]}
+      accessibilityRole="button"
+      accessibilityLabel={nome}
+    >
+      <Ionicons name={iconaAllegato(a.tipo)} size={20} color={colore} />
+      <Text style={[s.fileNome, { color: mio ? c.primarioTesto : c.testo }]} numberOfLines={1}>
+        {nome}
+      </Text>
+    </Pressable>
   )
 }
 
@@ -359,7 +438,10 @@ const s = StyleSheet.create({
   },
   autore: { fontSize: 13, fontWeight: '700', marginBottom: 2 },
   testo: { fontSize: 16, lineHeight: 21 },
-  allegato: { fontSize: 13, marginTop: 4, fontStyle: 'italic' },
+  allegati: { gap: 6, marginTop: 2 },
+  foto: { width: 220, height: 220, borderRadius: 14 },
+  file: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, height: 40, borderRadius: 12, maxWidth: 260 },
+  fileNome: { fontSize: 14, fontWeight: '600', flexShrink: 1 },
   piede: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-end', gap: 4, marginTop: 2, minHeight: 21 },
   ora: { fontSize: 12, opacity: 0.8 },
   spunte: { marginRight: -3, marginVertical: -2 },
