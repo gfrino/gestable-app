@@ -6,8 +6,8 @@ const LARGHEZZA_VOIPTEL = 480
 const ALTEZZA_VOIPTEL = 139
 // Rosso del marchio Twilio.
 const ROSSO_TWILIO = '#F22F46'
-// Rosso di Sunrise: scritta finche' non c'e' il logo ufficiale in assets/.
-const ROSSO_SUNRISE = '#E4002B'
+// Logo ufficiale Sunrise (sunrise.ch), 600x120.
+const RAPPORTO_SUNRISE = 5
 
 /**
  * «Powered by» con il marchio di chi fornisce la linea dell'utente (VoipTel, Sunrise o Twilio, lo dice
@@ -24,9 +24,17 @@ export function MarchioOperatore({ colore, altezza = 24 }: { colore: string; alt
         {t('telefono.poweredBy')}
       </Text>
       {sunrise ? (
-        <Text style={[s.nome, { color: ROSSO_SUNRISE, fontSize: Math.round(altezza * 0.8) }]} numberOfLines={1}>
-          Sunrise
-        </Text>
+        <Image
+          source={require('../../assets/sunrise.png')}
+          style={{
+            height: Math.round(altezza * 0.8),
+            width: Math.round(altezza * 0.8) * RAPPORTO_SUNRISE,
+            aspectRatio: RAPPORTO_SUNRISE,
+            flexShrink: 0,
+          }}
+          resizeMode="contain"
+          accessibilityIgnoresInvertColors
+        />
       ) : twilio ? (
         <View style={[s.riga, { gap: Math.round(altezza / 5) }]}>
           <Image
