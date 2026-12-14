@@ -208,8 +208,11 @@ export type MessaggioChat = {
   autoreId: Id | null
   data: Date | null
   mio: boolean
-  allegati: number
+  /** Foto, PDF, audio... del messaggio (anche quelli arrivati da WhatsApp). */
+  allegati: AllegatoChat[]
 }
+
+export type AllegatoChat = { id: Id; nome: string; tipo: string }
 
 export async function messaggiChat(server: string, uid: number, canale: Id, limite = 60): Promise<MessaggioChat[]> {
   const io = await mioPartner(server, uid)
@@ -219,6 +222,12 @@ export async function messaggiChat(server: string, uid: number, canale: Id, limi
     order: 'id desc',
     limit: limite,
   })
+  // Nome e tipo degli allegati in una sola lettura: servono per l'anteprima delle foto e l'icona dei file.
+  const idAllegati = [...new Set(righe.flatMap((r) => r.attachment_ids || []))]
+  const letti = idAllegati.length
+    ? await callKw<{ id: Id; name: string; mimetype: string | false }[]>(server, 'ir.attachment', 'read', [idAllegati, ['name', 'mimetype']]).catch(() => [])
+    : []
+  const allegato = new Map(letti.map((a) => [a.id, { id: a.id, nome: a.name, tipo: a.mimetype || '' }]))
   return righe
     .map((m) => ({
       id: m.id,
@@ -227,7 +236,8 @@ export async function messaggiChat(server: string, uid: number, canale: Id, limi
       autoreId: m.author_id ? m.author_id[0] : null,
       data: dataOdoo(m.date),
       mio: !!m.author_id && m.author_id[0] === io,
-      allegati: m.attachment_ids?.length || 0,
+      // Se Odoo non da' i dettagli resta comunque apribile, con un nome generico.
+      allegati: (m.attachment_ids || []).map((a) => allegato.get(a) || { id: a, nome: '', tipo: '' }),
     }))
     .reverse()
 }
