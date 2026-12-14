@@ -194,7 +194,7 @@ export class Telefono {
         this.aggiorna({
           lineaCellulare: linea === '1',
           disponibile: disponibile !== '0',
-          operatore: operatore === 'twilio' ? 'twilio' : 'voiptel',
+          operatore: api.operatoreDa(operatore),
         }),
       )
       .catch(() => undefined)

@@ -31,7 +31,12 @@ function controlla<T extends Esito>(r: T): T {
  * diretto, quello del numero principale dell'azienda. Le chiamate passano sempre da Asterisk
  * (i numeri Twilio ci arrivano da un trunk SIP): cambia solo il marchio «Powered by».
  */
-export type Operatore = 'voiptel' | 'twilio'
+export type Operatore = 'voiptel' | 'twilio' | 'sunrise'
+
+/** `carrier` di Odoo -> operatore dell'app; quello che non si conosce: VoipTel. */
+export function operatoreDa(carrier: unknown): Operatore {
+  return carrier === 'twilio' || carrier === 'sunrise' ? carrier : 'voiptel'
+}
 
 /**
  * L'account SIP dell'utente (null se il server non ha Asterisk o l'utente non ha il
@@ -41,7 +46,7 @@ export async function contoSip(server: string): Promise<{ conto: ContoSip | null
   const r = controlla(
     await rpc<Esito & { sip: ContoSip | false; carrier?: string }>(server, '/ai_telemarketing/mobile/sip'),
   )
-  return { conto: r.sip || null, operatore: r.carrier === 'twilio' ? 'twilio' : 'voiptel' }
+  return { conto: r.sip || null, operatore: operatoreDa(r.carrier) }
 }
 
 export function etichettaTelefono(): string {

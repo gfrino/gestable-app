@@ -306,10 +306,10 @@ export default function SchermataNumero() {
 
             {m.numero ? (
               <Gruppo>
-                <Riga etichetta={t('voipai.numeri.operatore')} ultima={m.operatore !== 'voiptel'}>
+                <Riga etichetta={t('voipai.numeri.operatore')} ultima={m.operatore === 'twilio'}>
                   <MarchioNumero operatore={m.operatore} altezza={18} />
                 </Riga>
-                {m.operatore === 'voiptel' ? (
+                {m.operatore !== 'twilio' ? (
                   <Riga etichetta={t('voipai.numeri.trunk')} valore={nomi.trunk} vuoto={t('voipai.numeri.nessunTrunk')} ultima />
                 ) : null}
               </Gruppo>
@@ -369,7 +369,7 @@ export default function SchermataNumero() {
                 ? t('voipai.numeri.inUso', { nome: d.esistente?.nome || '' })
                 : archiviato
                   ? t('voipai.numeri.archiviato', { nome: d.esistente?.nome || '' })
-                  : d.operatore === 'voiptel'
+                  : d.operatore !== 'twilio'
                     ? d.trunk?.nome || t('voipai.numeri.trunk')
                     : d.etichetta || t('voipai.numeri.accountTwilio')
               return (

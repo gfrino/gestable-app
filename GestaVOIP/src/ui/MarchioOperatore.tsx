@@ -6,21 +6,28 @@ const LARGHEZZA_VOIPTEL = 480
 const ALTEZZA_VOIPTEL = 139
 // Rosso del marchio Twilio.
 const ROSSO_TWILIO = '#F22F46'
+// Rosso di Sunrise: scritta finche' non c'e' il logo ufficiale in assets/.
+const ROSSO_SUNRISE = '#E4002B'
 
 /**
- * «Powered by» con il marchio di chi fornisce la linea dell'utente (VoipTel o Twilio, lo dice
+ * «Powered by» con il marchio di chi fornisce la linea dell'utente (VoipTel, Sunrise o Twilio, lo dice
  * Odoo: vedi api.contoSip). Dove si chiama: Tastierino, chiamata, Info.
  */
 export function MarchioOperatore({ colore, altezza = 24 }: { colore: string; altezza?: number }) {
   const { operatore } = useTelefono()
   const twilio = operatore === 'twilio'
-  const nome = twilio ? 'Twilio' : 'VoipTel'
+  const sunrise = operatore === 'sunrise'
+  const nome = twilio ? 'Twilio' : sunrise ? 'Sunrise' : 'VoipTel'
   return (
     <View style={s.riga} accessible accessibilityLabel={`${t('telefono.poweredBy')} ${nome}`}>
       <Text style={[s.testo, { color: colore }]} numberOfLines={1}>
         {t('telefono.poweredBy')}
       </Text>
-      {twilio ? (
+      {sunrise ? (
+        <Text style={[s.nome, { color: ROSSO_SUNRISE, fontSize: Math.round(altezza * 0.8) }]} numberOfLines={1}>
+          Sunrise
+        </Text>
+      ) : twilio ? (
         <View style={[s.riga, { gap: Math.round(altezza / 5) }]}>
           <Image
             source={require('../../assets/twilio.png')}
