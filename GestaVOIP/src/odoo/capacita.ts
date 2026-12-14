@@ -41,7 +41,7 @@ export const APP = {
    */
   presenze: 'hr_attendance.menu_hr_attendance_root',
   /** Passwords (odoo_password_manager di faOtools). */
-  password: 'odoo_password_manager.menu_password_manager_main',
+  passwords: 'odoo_password_manager.menu_password_manager_main',
 } as const
 
 /** C'e' l'Helpdesk (uno dei due) tra le app di questo utente? */
@@ -65,7 +65,7 @@ export const APP_NATIVE: readonly string[] = [
   APP.fatturazione,
   APP.fp,
   APP.presenze,
-  APP.password,
+  APP.passwords,
   // Le Spese sono native solo dove c'e' lo scanner (build 1.2+ su iPhone).
   ...(spesePossibili ? [APP.spese] : []),
 ]
