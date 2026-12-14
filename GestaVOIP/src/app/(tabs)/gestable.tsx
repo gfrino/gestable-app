@@ -1,5 +1,5 @@
 /**
- * Scheda GestABLE: le app di Odoo rifatte per il telefono (Helpdesk, CRM, Vendite, Fatturazione, FP, Ferie e Presenze;
+ * Scheda GestABLE: le app di Odoo rifatte per il telefono (Helpdesk, CRM, Vendite, Fatturazione, FP, Ferie, Presenze e Passwords;
  * Spese, Messaggi e Attivita' stanno nel menu ☰). Compaiono solo quelle che
  * l'utente ha in Odoo; le stesse app spariscono dalla griglia di Odoo. Il menu ≡ in alto a destra e'
  * quello della scheda Odoo (voci dell'account) con in cima «Odoo Web».
@@ -20,6 +20,7 @@ import { iconaFatturazione } from '../../odoo/fatturazione'
 import { iconaFerie } from '../../odoo/ferie'
 import { iconaFp } from '../../odoo/fp'
 import { iconaVoipAi } from '../../odoo/voipai'
+import { iconaPassword } from '../../odoo/password'
 import { iconaPresenze, presenzePossibili, presenzeSalvate } from '../../odoo/presenze'
 import { iconaVendite } from '../../odoo/vendite'
 import { inviaOdoo, rottaOdoo } from '../../ui/comandiOdoo'
@@ -108,6 +109,7 @@ export default function SchedaGestable() {
     ...(nativo && (presenze || menu?.has(APP.presenze))
       ? [{ chiave: 'presenze', nome: t('presenze.app'), percorso: '/presenze' as Href, immagine: iconaPresenze(server) }]
       : []),
+    ...(nativo && menu?.has(APP.password) ? [{ chiave: 'password', nome: t('password.app'), percorso: '/password' as Href, immagine: iconaPassword(server) }] : []),
   ]
 
   // Nell'ordine scelto dall'utente; le app nuove in fondo, nell'ordine di sempre.
