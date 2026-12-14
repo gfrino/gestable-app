@@ -53,7 +53,11 @@ async function puoScrivere(server: string, modello: string): Promise<boolean> {
 // Numeri di telefono
 // ---------------------------------------------------------------------------
 
-export type Operatore = 'twilio' | 'voiptel'
+export type Operatore = 'twilio' | 'voiptel' | 'sunrise'
+
+function operatoreDa(carrier: unknown): Operatore {
+  return carrier === 'voiptel' || carrier === 'sunrise' ? carrier : 'twilio'
+}
 
 export type Numero = {
   id: Id
@@ -78,7 +82,7 @@ function numero(r: Valori): Numero {
     id: r.id as Id,
     nome: testo(r.name),
     numero: testo(r.phone_number),
-    operatore: r.carrier === 'voiptel' ? 'voiptel' : 'twilio',
+    operatore: operatoreDa(r.carrier),
     principale: !!r.is_default,
     collaboratore: m2o(r.user_id),
     trunk: m2o(r.trunk_id),
@@ -159,7 +163,7 @@ export async function numeriDisponibili(server: string): Promise<NumeroDisponibi
   const r = await callKw<Valori[]>(server, NUMERI, 'available_numbers', [], {})
   return (Array.isArray(r) ? r : []).map((x) => ({
     numero: testo(x.phone_number),
-    operatore: x.carrier === 'voiptel' ? 'voiptel' : 'twilio',
+    operatore: operatoreDa(x.carrier),
     trunk: typeof x.trunk_id === 'number' ? { id: x.trunk_id, nome: testo(x.trunk_name) } : null,
     etichetta: testo(x.label),
     esistente: typeof x.number_id === 'number' ? { id: x.number_id, nome: testo(x.number_name) } : null,

@@ -91,8 +91,18 @@ export function RigaInterruttore({
 
 const ROSSO_TWILIO = '#F22F46'
 
-/** Marchio piccolo dell'operatore del numero (VoipTel o Twilio). */
+/** Marchio piccolo dell'operatore del numero (VoipTel, Sunrise o Twilio). */
 export function MarchioNumero({ operatore, altezza = 16 }: { operatore: TipoOperatore; altezza?: number }) {
+  if (operatore === 'sunrise') {
+    return (
+      <Image
+        source={require('../../../assets/sunrise.png')}
+        style={{ height: altezza, width: altezza * 5 }}
+        resizeMode="contain"
+        accessibilityLabel="Sunrise"
+      />
+    )
+  }
   if (operatore === 'voiptel') {
     return (
       <Image
