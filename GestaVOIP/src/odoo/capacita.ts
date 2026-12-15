@@ -72,7 +72,7 @@ export const APP_NATIVE: readonly string[] = [
   APP.voipai,
   APP.whatsapp,
   APP.passwords,
-  // Le Spese sono native solo dove c'e' lo scanner (build 1.2+ su iPhone).
+  // Le Spese sono native solo dove c'e' lo scanner (iPhone 1.2+, Android 2.2.0+).
   ...(spesePossibili ? [APP.spese] : []),
 ]
 

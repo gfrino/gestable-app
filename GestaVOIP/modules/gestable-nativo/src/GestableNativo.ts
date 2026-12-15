@@ -149,12 +149,13 @@ export function sopraBlocco(attivo: boolean): void {
 }
 
 /**
- * C'e' lo scanner degli scontrini in questa build? Le build precedenti alla 1.2
- * (e Android, per ora) non l'hanno: li' le Spese restano quelle di Odoo.
+ * C'e' lo scanner degli scontrini in questa build? Le build iOS precedenti alla
+ * 1.2 e quelle Android precedenti alla 2.2.0 non l'hanno: li' le Spese restano
+ * quelle di Odoo. Su Android e' lo scanner di Google (ML Kit).
  */
 export const spesePossibili = typeof modulo?.scansionaScontrino === 'function'
 
-/** Scontrino fotografato con lo scanner di iOS: indirizzi file:// delle pagine, [] se annullato. */
+/** Scontrino fotografato con lo scanner di iOS o di Google (Android): indirizzi file:// delle pagine, [] se annullato. */
 export async function scansionaScontrino(): Promise<string[]> {
   return modulo?.scansionaScontrino ? modulo.scansionaScontrino() : []
 }

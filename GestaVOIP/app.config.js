@@ -46,7 +46,7 @@ module.exports = {
     slug: 'gestavoip',
     owner: 'ticinoweb',
     scheme: 'gestavoip',
-    version: '2.1.0',
+    version: '2.2.0',
     orientation: 'portrait',
 
     // Aggiornamenti OTA (EAS Update): il JavaScript nuovo arriva senza una
@@ -93,7 +93,7 @@ module.exports = {
 
     android: {
       package: IDENTIFICATIVO,
-      versionCode: 8,
+      versionCode: 9,
       ...(firebaseAndroid ? { googleServicesFile: fileAndroid } : {}),
       adaptiveIcon: {
         backgroundColor: '#FFFFFF',
