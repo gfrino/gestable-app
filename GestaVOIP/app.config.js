@@ -46,7 +46,7 @@ module.exports = {
     slug: 'gestavoip',
     owner: 'ticinoweb',
     scheme: 'gestavoip',
-    version: '2.2.0',
+    version: '2.3.0',
     orientation: 'portrait',
 
     // Aggiornamenti OTA (EAS Update): il JavaScript nuovo arriva senza una
@@ -66,7 +66,7 @@ module.exports = {
 
     ios: {
       bundleIdentifier: IDENTIFICATIVO,
-      buildNumber: '24',
+      buildNumber: '25',
       // La «G» di GestABLE: chiara, scura (sfondo del sistema) e tinta.
       icon: {
         light: './assets/icona-gestable.png',
@@ -88,12 +88,14 @@ module.exports = {
       entitlements: {
         // PushKit: il canale che sveglia l'app chiusa per una chiamata.
         'aps-environment': APS,
+        // Tap to Pay su iPhone (Stripe Terminal): solo con l'entitlement concesso da Apple.
+        ...(process.env.TAP_TO_PAY === '1' ? { 'com.apple.developer.proximity-reader.payment.acceptance': true } : {}),
       },
     },
 
     android: {
       package: IDENTIFICATIVO,
-      versionCode: 9,
+      versionCode: 10,
       ...(firebaseAndroid ? { googleServicesFile: fileAndroid } : {}),
       adaptiveIcon: {
         backgroundColor: '#FFFFFF',
@@ -133,6 +135,20 @@ module.exports = {
     plugins: [
       'expo-router',
       'expo-secure-store',
+      // Stripe Terminal: incasso con carta sui preventivi. iPad: lettore Stripe
+      // Bluetooth; iPhone: Tap to Pay, che vuole anche l'entitlement Apple
+      // com.apple.developer.proximity-reader.payment.acceptance (TAP_TO_PAY=1,
+      // solo dopo che Apple l'ha concesso, altrimenti la firma della build fallisce).
+      [
+        '@stripe/stripe-terminal-react-native',
+        {
+          bluetoothBackgroundMode: false,
+          locationWhenInUsePermission: 'GestABLE usa la posizione solo durante un incasso con carta, come chiede Stripe.',
+          bluetoothPeripheralPermission: 'GestABLE si collega al lettore di carte Stripe via Bluetooth.',
+          bluetoothAlwaysUsagePermission: 'GestABLE si collega al lettore di carte Stripe via Bluetooth.',
+          tapToPayCheck: true,
+        },
+      ],
       [
         'expo-build-properties',
         {

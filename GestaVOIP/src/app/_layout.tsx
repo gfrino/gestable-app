@@ -13,6 +13,7 @@ import { ProviderMenu } from '../ui/MenuLaterale'
 import { useColori } from '../ui/tema'
 import { Caricamento } from '../ui/Caricamento'
 import { InvitoNotifiche } from '../ui/InvitoNotifiche'
+import { ProviderIncasso } from '../ui/vendite/ProviderIncasso'
 
 // La schermata di avvio resta finche' l'apertura non e' pronta (ui/Apertura.tsx).
 SplashScreen.preventAutoHideAsync().catch(() => undefined)
@@ -119,8 +120,13 @@ export default function Radice() {
       <ProviderLingua>
         <ProviderAspetto>
           <ProviderApp>
-            <StatusBar style="auto" />
-            <ConLingua />
+            {/* Stripe Terminal (incasso con carta sui preventivi): il token lo da' il server Odoo. */}
+            <ProviderIncasso>
+              <>
+                <StatusBar style="auto" />
+                <ConLingua />
+              </>
+            </ProviderIncasso>
           </ProviderApp>
         </ProviderAspetto>
       </ProviderLingua>
