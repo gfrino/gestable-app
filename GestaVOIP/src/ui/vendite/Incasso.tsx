@@ -216,7 +216,7 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
       }
       const raccolto = await collectPaymentMethod({ paymentIntent: letto.paymentIntent })
       if (raccolto.error) {
-        throw new Error(raccolto.error.code === 'CANCELED' ? t('incasso.annullato') : raccolto.error.message)
+        throw new Error(raccolto.error.code === 'CANCELED' ? t('incasso.annullato') : conCodice(raccolto.error))
       }
       setFase('registra')
       const confermato = await confermaPagamento_(raccolto.paymentIntent)
@@ -238,7 +238,7 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
   async function confermaPagamento_(pi: Parameters<typeof confirmPaymentIntent>[0]['paymentIntent']): Promise<boolean> {
     const fatto = await confirmPaymentIntent({ paymentIntent: pi })
     if (fatto.error) {
-      throw new Error(fatto.error.message)
+      throw new Error(conCodice(fatto.error))
     }
     const id = intento.current
     intento.current = ''   // da qui in poi il pagamento e' fatto: mai piu' annullarlo
@@ -406,6 +406,12 @@ function Chip({ attivo, testo, onPress }: { attivo: boolean; testo: string; onPr
       </Text>
     </Pressable>
   )
+}
+
+/** Messaggio di Stripe con il suo codice tra parentesi: serve per capire un rifiuto senza log. */
+function conCodice(e: { message: string; code?: string; declineCode?: string | null }): string {
+  const codici = [e.code, e.declineCode].filter((x) => x && !e.message.includes(String(x)))
+  return codici.length ? `${e.message} (${codici.join(', ')})` : e.message
 }
 
 function testoLettore(m: Reader.DisplayMessage): string {
