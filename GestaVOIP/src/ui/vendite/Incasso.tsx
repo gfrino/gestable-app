@@ -42,6 +42,22 @@ type Props = {
 const TAP_TO_PAY_IOS =
   (Constants.expoConfig?.ios?.entitlements as Record<string, unknown> | undefined)?.['com.apple.developer.proximity-reader.payment.acceptance'] === true
 
+/**
+ * Il lettore da usare tra quelli trovati. Lo Stripe M2 prima (venduto anche in
+ * Svizzera e in Europa), poi il WisePad 3: il simulatore di Stripe elenca per primo
+ * il Chipper 2X, che fuori dagli USA viene rifiutato al collegamento.
+ */
+function sceltaLettore(lista: Reader.Type[]): Reader.Type | undefined {
+  const ordine: string[] = ['tapToPay', 'stripeM2', 'wisePad3', 'wisePad3s']
+  for (const tipo of ordine) {
+    const r = lista.find((x) => x.deviceType === tipo)
+    if (r) {
+      return r
+    }
+  }
+  return lista.find((x) => x.deviceType !== 'chipper2X' && x.deviceType !== 'chipper1X') ?? lista[0]
+}
+
 function attendi(ms: number) {
   return new Promise((ok) => setTimeout(ok, ms))
 }
@@ -118,7 +134,7 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
     let trovato: Reader.Type | undefined
     for (let i = 0; i < 60 && !trovato; i++) {
       await attendi(500)
-      trovato = lettori.current[0]
+      trovato = sceltaLettore(lettori.current)
     }
     if (!trovato) {
       await cancelDiscovering()
