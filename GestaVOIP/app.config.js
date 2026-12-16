@@ -88,9 +88,10 @@ module.exports = {
       entitlements: {
         // PushKit: il canale che sveglia l'app chiusa per una chiamata.
         'aps-environment': APS,
-        // Tap to Pay su iPhone (Stripe Terminal): entitlement concesso da Apple il 16.12.2026
-        // e attivo sull'App ID (capability gestita «Tap to Pay on iPhone»).
-        'com.apple.developer.proximity-reader.payment.acceptance': true,
+        // Tap to Pay su iPhone (Stripe Terminal): Apple l'ha concesso il 16.12.2026 solo per lo
+        // sviluppo; i profili App Store non lo includono finche' Apple non concede la distribuzione.
+        // Fino ad allora solo con TAP_TO_PAY=1 (build di sviluppo), altrimenti la build store fallisce.
+        ...(process.env.TAP_TO_PAY === '1' ? { 'com.apple.developer.proximity-reader.payment.acceptance': true } : {}),
       },
     },
 
