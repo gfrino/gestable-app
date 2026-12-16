@@ -165,9 +165,10 @@ module.exports = {
           // Android: lo SDK Stripe Terminal 6 e' compilato con Kotlin 2.3 (il default
           // di Expo 57 legge solo i metadati fino a 2.1). Solo fuori dalle build iOS,
           // cosi' l'impronta iOS resta quella della build 26.
-          ...(buildIos ? {} : { android: { kotlinVersion: '2.3.21' } }),
+          ...(buildIos ? {} : { android: { kotlinVersion: '2.3.20', minSdkVersion: 26 } }),
         },
       ],
+      ...(buildIos ? [] : [['./plugins/kotlin-android', { version: '2.3.20' }]]),
       // Firebase: su Android per le notifiche di chiamata (FCM, via Expo) e i crash; su iOS
       // solo se un giorno ci sara' anche GoogleService-Info.plist.
       ...(firebaseIos ? ['@react-native-firebase/app'] : []),
