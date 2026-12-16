@@ -66,7 +66,7 @@ module.exports = {
 
     ios: {
       bundleIdentifier: IDENTIFICATIVO,
-      buildNumber: '26',
+      buildNumber: '27',
       // La «G» di GestABLE: chiara, scura (sfondo del sistema) e tinta.
       icon: {
         light: './assets/icona-gestable.png',
@@ -88,8 +88,9 @@ module.exports = {
       entitlements: {
         // PushKit: il canale che sveglia l'app chiusa per una chiamata.
         'aps-environment': APS,
-        // Tap to Pay su iPhone (Stripe Terminal): solo con l'entitlement concesso da Apple.
-        ...(process.env.TAP_TO_PAY === '1' ? { 'com.apple.developer.proximity-reader.payment.acceptance': true } : {}),
+        // Tap to Pay su iPhone (Stripe Terminal): entitlement concesso da Apple il 16.12.2026
+        // e attivo sull'App ID (capability gestita «Tap to Pay on iPhone»).
+        'com.apple.developer.proximity-reader.payment.acceptance': true,
       },
     },
 
@@ -137,8 +138,7 @@ module.exports = {
       'expo-secure-store',
       // Stripe Terminal: incasso con carta sui preventivi. iPad: lettore Stripe
       // Bluetooth; iPhone: Tap to Pay, che vuole anche l'entitlement Apple
-      // com.apple.developer.proximity-reader.payment.acceptance (TAP_TO_PAY=1,
-      // solo dopo che Apple l'ha concesso, altrimenti la firma della build fallisce).
+      // com.apple.developer.proximity-reader.payment.acceptance (vedi entitlements sopra).
       [
         '@stripe/stripe-terminal-react-native',
         {
