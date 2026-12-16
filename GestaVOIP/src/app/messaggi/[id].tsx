@@ -25,6 +25,7 @@ import {
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { WebView } from 'react-native-webview'
+import { File, Paths } from 'expo-file-system'
 import { Foglio } from '../../ui/Foglio'
 import { loc, t } from '../../i18n'
 import {
@@ -102,9 +103,26 @@ export default function Conversazione() {
   // Foto aperta a schermo intero, o file (PDF, vocale, video) aperto in un foglio.
   const [foto, setFoto] = useState<AllegatoChat | null>(null)
   const [file, setFile] = useState<AllegatoChat | null>(null)
+  // Un video si scarica prima sul telefono: il lettore di iOS non usa la sessione di Odoo della WebView.
+  const [locale, setLocale] = useState('')
   const lista = useRef<FlatList<MessaggioChat>>(null)
   const server = sessione?.server || ''
   const uid = sessione?.utente.uid || 0
+
+  async function apriFile(a: AllegatoChat) {
+    setLocale('')
+    setFile(a)
+    if (!a.tipo.startsWith('video/')) {
+      return
+    }
+    try {
+      setLocale(await scaricaVideo(server, a))
+    } catch (e) {
+      setFile(null)
+      segnalaErrore(e, 'chat: video')
+      Alert.alert(t('lavoro.chat.file'), t('lavoro.chat.videoNonApre'))
+    }
+  }
 
   const carica = useCallback(async () => {
     if (!server || !canale) {
@@ -338,7 +356,7 @@ export default function Conversazione() {
                         ) : (
                           <Pressable
                             key={a.id}
-                            onPress={() => setFile(a)}
+                            onPress={() => void apriFile(a)}
                             accessibilityRole="button"
                             style={[s.file, { backgroundColor: item.mio ? 'rgba(255,255,255,0.18)' : c.superficie2 }]}
                           >
@@ -424,7 +442,21 @@ export default function Conversazione() {
         </Pressable>
       </Modal>
       <Foglio aperto={file !== null} titolo={file?.nome || t('lavoro.chat.file')} chiudi={() => setFile(null)} fatto={t('comune.chiudi')}>
-        {file ? (
+        {file && file.tipo.startsWith('video/') ? (
+          locale ? (
+            <WebView
+              source={{ uri: locale }}
+              originWhitelist={['*']}
+              allowingReadAccessToURL={Paths.cache.uri}
+              allowFileAccess
+              allowsInlineMediaPlayback
+              mediaPlaybackRequiresUserAction={false}
+              style={{ flex: 1, backgroundColor: '#000' }}
+            />
+          ) : (
+            <Caricamento style={StyleSheet.absoluteFill} />
+          )
+        ) : file ? (
           // Il file si apre con la sessione di Odoo del telefono (cookie condivisi, come la scheda Odoo).
           <WebView
             source={{ uri: urlFileAllegato(server, file.id) }}
@@ -439,6 +471,36 @@ export default function Conversazione() {
       </Foglio>
     </SafeAreaView>
   )
+}
+
+/** Estensione del video: il lettore la vuole, e i video di WhatsApp arrivano senza («video_AC5B…»). */
+function estensioneVideo(a: AllegatoChat): string {
+  const dalNome = /\.(mp4|m4v|mov|3gp|3g2|webm)$/i.exec(a.nome)
+  if (dalNome) return dalNome[1].toLowerCase()
+  if (a.tipo.includes('3gpp2')) return '3g2'
+  if (a.tipo.includes('3gpp')) return '3gp'
+  if (a.tipo.includes('quicktime')) return 'mov'
+  if (a.tipo.includes('webm')) return 'webm'
+  return 'mp4'
+}
+
+/** Scarica il video con la sessione di Odoo e lo tiene in cache: torna l'indirizzo locale. */
+async function scaricaVideo(server: string, a: AllegatoChat): Promise<string> {
+  const f = new File(Paths.cache, `video-${a.id}.${estensioneVideo(a)}`)
+  if (f.exists && (f.size || 0) > 0) {
+    return f.uri
+  }
+  const r = await fetch(urlFileAllegato(server, a.id), { credentials: 'include' })
+  if (!r.ok || (r.headers.get('content-type') || '').includes('text/html')) {
+    throw new Error(`video ${a.id}: HTTP ${r.status} ${r.headers.get('content-type') || ''}`)
+  }
+  const dati = new Uint8Array(await r.arrayBuffer())
+  if (f.exists) {
+    f.delete()
+  }
+  f.create()
+  f.write(dati)
+  return f.uri
 }
 
 /** Icona di un file allegato secondo il tipo. */
