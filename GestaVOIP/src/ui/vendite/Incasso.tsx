@@ -119,8 +119,11 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
     }
     const conn = await leggiConnessione()
     const ipad = Platform.OS === 'ios' && Platform.isPad
-    const metodo: 'tapToPay' | 'bluetoothScan' = conn.test_mode || ipad ? 'bluetoothScan' : 'tapToPay'
     const simulato = conn.test_mode
+    // iPad: solo lettore Bluetooth. iPhone vero: Tap to Pay. iPhone in prova: Tap to Pay
+    // simulato, poi il lettore Bluetooth simulato (che su iOS e' un Chipper 2X, rifiutato
+    // fuori dagli USA: si prova solo se il primo non va).
+    const metodi: ('tapToPay' | 'bluetoothScan')[] = ipad ? ['bluetoothScan'] : simulato ? ['tapToPay', 'bluetoothScan'] : ['tapToPay']
     if (connectedReader) {
       // Gia' collegato: va bene se e' lo stesso modo (prova o vero).
       if (!!connectedReader.simulated === simulato) {
@@ -128,26 +131,35 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
       }
       await disconnectReader()
     }
-    setMessaggio(metodo === 'tapToPay' ? t('incasso.preparo') : simulato ? t('incasso.preparoProva') : t('incasso.cercoLettore'))
-    lettori.current = []
-    const ricerca = discoverReaders({ discoveryMethod: metodo, simulated: simulato } as Parameters<typeof discoverReaders>[0])
-    let trovato: Reader.Type | undefined
-    for (let i = 0; i < 60 && !trovato; i++) {
-      await attendi(500)
-      trovato = sceltaLettore(lettori.current)
+    let ultimoErrore = ''
+    for (const metodo of metodi) {
+      setMessaggio(metodo === 'tapToPay' && !simulato ? t('incasso.preparo') : simulato ? t('incasso.preparoProva') : t('incasso.cercoLettore'))
+      lettori.current = []
+      const ricerca = discoverReaders({ discoveryMethod: metodo, simulated: simulato } as Parameters<typeof discoverReaders>[0])
+      let trovato: Reader.Type | undefined
+      for (let i = 0; i < 60 && !trovato; i++) {
+        await attendi(500)
+        if (lettori.current.length) {
+          await attendi(800) // la lista puo' arrivare a pezzi
+          trovato = sceltaLettore(lettori.current)
+        }
+      }
+      if (!trovato) {
+        await cancelDiscovering().catch(() => undefined)
+        const { error } = await ricerca
+        ultimoErrore = error?.message || (metodo === 'tapToPay' ? t('incasso.tapNonDisponibile') : t('incasso.nessunLettore'))
+        continue
+      }
+      if (metodo === 'bluetoothScan') {
+        await cancelDiscovering().catch(() => undefined)
+      }
+      const { error } = await connectReader({ discoveryMethod: metodo, reader: trovato, locationId: conn.location } as Parameters<typeof connectReader>[0])
+      if (!error) {
+        return
+      }
+      ultimoErrore = error.message
     }
-    if (!trovato) {
-      await cancelDiscovering()
-      const { error } = await ricerca
-      throw new Error(error?.message || (metodo === 'tapToPay' ? t('incasso.tapNonDisponibile') : t('incasso.nessunLettore')))
-    }
-    if (metodo === 'bluetoothScan') {
-      await cancelDiscovering()
-    }
-    const { error } = await connectReader({ discoveryMethod: metodo, reader: trovato, locationId: conn.location } as Parameters<typeof connectReader>[0])
-    if (error) {
-      throw new Error(error.message)
-    }
+    throw new Error(ultimoErrore || t('incasso.nessunLettore'))
   }
 
   async function incassa() {
