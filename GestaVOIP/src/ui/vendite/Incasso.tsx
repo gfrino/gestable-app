@@ -12,6 +12,7 @@
 
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { requestNeededAndroidPermissions, useStripeTerminal, type Reader } from '@stripe/stripe-terminal-react-native'
+import Constants from 'expo-constants'
 import * as Haptics from 'expo-haptics'
 import { useRef, useState } from 'react'
 import { ActivityIndicator, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native'
@@ -36,6 +37,10 @@ type Props = {
   nomeOrdine: string
   stato: StatoIncasso
 }
+
+/** Tap to Pay su iPhone: solo nelle build con il permesso di Apple (entitlement). */
+const TAP_TO_PAY_IOS =
+  (Constants.expoConfig?.ios?.entitlements as Record<string, unknown> | undefined)?.['com.apple.developer.proximity-reader.payment.acceptance'] === true
 
 function attendi(ms: number) {
   return new Promise((ok) => setTimeout(ok, ms))
@@ -76,6 +81,8 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
   const valuta = stato.currency
   const daIncassare = scelta === 'tutto' ? stato.due : scelta === 'acconto' ? stato.deposit : leggiImporto(altro)
   const importoValido = daIncassare > 0 && daIncassare <= stato.due + 0.005
+  // iPhone senza Tap to Pay in questa versione dell'app: si dice subito, invece di cercare un lettore che non c'e'.
+  const tapMancante = !stato.test_mode && Platform.OS === 'ios' && !Platform.isPad && !TAP_TO_PAY_IOS
 
   /** Telefono collegato al lettore giusto (Tap to Pay, lettore Bluetooth o simulato). */
   async function collega() {
@@ -258,11 +265,22 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
               />
             ) : null}
 
-            <Pulsante testo={t('incasso.incassa')} icona="card-outline" onPress={() => void incassa()} />
-            <Text style={[s.nota, { color: c.testo3 }]}>
-              {Platform.OS === 'ios' && Platform.isPad && !stato.test_mode ? t('incasso.notaIpad') : t('incasso.nota')}
-            </Text>
-            {stato.payment_link ? <Pulsante testo={t('incasso.link')} variante="tenue" icona="share-outline" onPress={() => void condividiLink()} /> : null}
+            {tapMancante ? (
+              <View style={[s.prova, { backgroundColor: c.ambraTenue }]}>
+                <Ionicons name="information-circle-outline" size={18} color={c.ambra} />
+                <Text style={[s.provaTesto, { color: c.ambra }]}>{t('incasso.tapInArrivo')}</Text>
+              </View>
+            ) : (
+              <>
+                <Pulsante testo={t('incasso.incassa')} icona="card-outline" onPress={() => void incassa()} />
+                <Text style={[s.nota, { color: c.testo3 }]}>
+                  {Platform.OS === 'ios' && Platform.isPad && !stato.test_mode ? t('incasso.notaIpad') : t('incasso.nota')}
+                </Text>
+              </>
+            )}
+            {stato.payment_link ? (
+              <Pulsante testo={t('incasso.link')} variante={tapMancante ? undefined : 'tenue'} icona="share-outline" onPress={() => void condividiLink()} />
+            ) : null}
           </>
         ) : null}
 
