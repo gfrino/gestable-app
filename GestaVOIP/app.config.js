@@ -66,7 +66,7 @@ module.exports = {
 
     ios: {
       bundleIdentifier: IDENTIFICATIVO,
-      buildNumber: '25',
+      buildNumber: '26',
       // La «G» di GestABLE: chiara, scura (sfondo del sistema) e tinta.
       icon: {
         light: './assets/icona-gestable.png',
@@ -142,7 +142,9 @@ module.exports = {
       [
         '@stripe/stripe-terminal-react-native',
         {
-          bluetoothBackgroundMode: false,
+          // Obbligatorio: senza bluetooth-central in UIBackgroundModes lo SDK Stripe
+          // chiude l'app (abort) appena cerca un lettore, anche quello simulato.
+          bluetoothBackgroundMode: true,
           locationWhenInUsePermission: 'GestABLE usa la posizione solo durante un incasso con carta, come chiede Stripe.',
           bluetoothPeripheralPermission: 'GestABLE si collega al lettore di carte Stripe via Bluetooth.',
           bluetoothAlwaysUsagePermission: 'GestABLE si collega al lettore di carte Stripe via Bluetooth.',
