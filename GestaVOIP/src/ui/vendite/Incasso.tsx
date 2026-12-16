@@ -14,7 +14,7 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import { requestNeededAndroidPermissions, useStripeTerminal, type Reader } from '@stripe/stripe-terminal-react-native'
 import Constants from 'expo-constants'
 import * as Haptics from 'expo-haptics'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native'
 import { t } from '../../i18n'
 import { annullaPagamento, confermaPagamento, creaPagamento, type Conferma, type StatoIncasso } from '../../odoo/incasso'
@@ -72,6 +72,10 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
   const [incassato, setIncassato] = useState(0)
   const intento = useRef('')
   const lettori = useRef<Reader.Type[]>([])
+  // Collegamento al lettore partito in anticipo, mentre si sceglie l'importo.
+  const preparato = useRef<Promise<void> | null>(null)
+  // Lettore collegato e se in prova: un ref, perche' lo stato del hook in una funzione gia' partita e' vecchio.
+  const collegato = useRef<{ simulato: boolean } | null>(null)
 
   const { initialize, isInitialized, discoverReaders, cancelDiscovering, connectReader, disconnectReader, connectedReader, retrievePaymentIntent, collectPaymentMethod, confirmPaymentIntent, cancelCollectPaymentMethod } =
     useStripeTerminal({
@@ -79,6 +83,10 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
         lettori.current = r
       },
       onDidRequestReaderDisplayMessage: (m) => setMessaggio(testoLettore(m)),
+      // Tap to Pay si scollega quando l'app va in background: al prossimo incasso ci si ricollega.
+      onDidDisconnect: () => {
+        collegato.current = null
+      },
     })
 
   // Ogni volta che il foglio si apre si riparte dall'importo (stato derivato dalla prop, senza effetto).
@@ -100,8 +108,22 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
   // iPhone senza Tap to Pay in questa versione dell'app: si dice subito, invece di cercare un lettore che non c'e'.
   const tapMancante = !stato.test_mode && Platform.OS === 'ios' && !Platform.isPad && !TAP_TO_PAY_IOS
 
+  // Appena il foglio si apre ci si collega al lettore (la prima volta Tap to Pay si configura
+  // e ci mette secondi): quando si preme «Incassa» e' gia' pronto. Un errore qui non si mostra,
+  // si riprova al momento dell'incasso.
+  useEffect(() => {
+    if (!aperto || tapMancante) {
+      return
+    }
+    const p = collega(false).catch(() => {
+      preparato.current = null
+    })
+    preparato.current = p
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aperto, tapMancante])
+
   /** Telefono collegato al lettore giusto (Tap to Pay, lettore Bluetooth o simulato). */
-  async function collega() {
+  async function collega(mostra = true) {
     preparaIncasso(server, ordine)
     if (Platform.OS === 'android') {
       const { error } = await requestNeededAndroidPermissions({
@@ -124,23 +146,29 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
     // simulato, poi il lettore Bluetooth simulato (che su iOS e' un Chipper 2X, rifiutato
     // fuori dagli USA: si prova solo se il primo non va).
     const metodi: ('tapToPay' | 'bluetoothScan')[] = ipad ? ['bluetoothScan'] : simulato ? ['tapToPay', 'bluetoothScan'] : ['tapToPay']
-    if (connectedReader) {
+    const attuale = collegato.current ?? (connectedReader ? { simulato: !!connectedReader.simulated } : null)
+    if (attuale) {
       // Gia' collegato: va bene se e' lo stesso modo (prova o vero).
-      if (!!connectedReader.simulated === simulato) {
+      if (attuale.simulato === simulato) {
         return
       }
-      await disconnectReader()
+      collegato.current = null
+      await disconnectReader().catch(() => undefined)
     }
     let ultimoErrore = ''
     for (const metodo of metodi) {
-      setMessaggio(metodo === 'tapToPay' && !simulato ? t('incasso.preparo') : simulato ? t('incasso.preparoProva') : t('incasso.cercoLettore'))
+      if (mostra) {
+        setMessaggio(metodo === 'tapToPay' && !simulato ? t('incasso.preparo') : simulato ? t('incasso.preparoProva') : t('incasso.cercoLettore'))
+      }
       lettori.current = []
       const ricerca = discoverReaders({ discoveryMethod: metodo, simulated: simulato } as Parameters<typeof discoverReaders>[0])
       let trovato: Reader.Type | undefined
-      for (let i = 0; i < 60 && !trovato; i++) {
-        await attendi(500)
+      for (let i = 0; i < 150 && !trovato; i++) {
+        await attendi(200)
         if (lettori.current.length) {
-          await attendi(800) // la lista puo' arrivare a pezzi
+          if (metodo === 'bluetoothScan') {
+            await attendi(800) // la lista dei lettori Bluetooth puo' arrivare a pezzi
+          }
           trovato = sceltaLettore(lettori.current)
         }
       }
@@ -155,6 +183,7 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
       }
       const { error } = await connectReader({ discoveryMethod: metodo, reader: trovato, locationId: conn.location } as Parameters<typeof connectReader>[0])
       if (!error) {
+        collegato.current = { simulato }
         return
       }
       ultimoErrore = error.message
@@ -169,12 +198,18 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
     setMessaggio('')
     try {
       setFase('collega')
-      await collega()
+      // Il pagamento si crea su Odoo mentre si finisce di collegare il lettore.
+      const pagamento = creaPagamento(server, ordine, daIncassare)
+      pagamento.then((n) => (intento.current = n.id)).catch(() => undefined)
+      const pronto = preparato.current
+      preparato.current = null
+      await (pronto ?? Promise.resolve())
+      await collega() // subito se il collegamento anticipato e' riuscito; altrimenti ci riprova
 
+      const nuovo = await pagamento
+      intento.current = nuovo.id
       setFase('carta')
       setMessaggio(t('incasso.avvicina'))
-      const nuovo = await creaPagamento(server, ordine, daIncassare)
-      intento.current = nuovo.id
       const letto = await retrievePaymentIntent(nuovo.client_secret)
       if (letto.error) {
         throw new Error(letto.error.message)
