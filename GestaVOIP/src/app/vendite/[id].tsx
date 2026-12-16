@@ -340,7 +340,7 @@ export default function SchedaOrdine() {
           </View>
 
           {/* Firma e incasso con carta (tw_gestable_mobile 1.4.0 con Stripe attivo in Odoo) */}
-          {incasso?.enabled && op.stato !== 'cancel' && (incasso.due > 0 || incasso.payments.length > 0) ? (
+          {incasso?.enabled && op.stato === 'sale' && (incasso.due > 0 || incasso.payments.length > 0) ? (
             <View style={[s.sezione, { backgroundColor: c.superficie, borderColor: c.bordo }]}>
               <Pressable
                 onPress={preventivo ? () => setFirma(true) : undefined}
@@ -381,16 +381,7 @@ export default function SchedaOrdine() {
                       {importo(incasso.due, incasso.currency)}
                     </Text>
                   </View>
-                  <PulsanteTapToPay
-                    onPress={() => {
-                      if (preventivo && !incasso.signed) {
-                        setPoiIncassa(true)
-                        setFirma(true)
-                      } else {
-                        setCarta(true)
-                      }
-                    }}
-                  />
+                  <PulsanteTapToPay onPress={() => setCarta(true)} />
                 </>
               ) : null}
             </View>
