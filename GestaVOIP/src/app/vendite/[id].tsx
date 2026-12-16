@@ -55,6 +55,7 @@ import { useApp } from '../../voip/Contesto'
 import { salvaFirma, statoIncasso, type StatoIncasso } from '../../odoo/incasso'
 import { Firma } from '../../ui/vendite/Firma'
 import { Incasso } from '../../ui/vendite/Incasso'
+import { PulsanteTapToPay } from '../../ui/vendite/PulsanteTapToPay'
 
 function errore(titolo: string, e: unknown) {
   Alert.alert(titolo, e instanceof Error ? e.message : String(e))
@@ -380,9 +381,7 @@ export default function SchedaOrdine() {
                       {importo(incasso.due, incasso.currency)}
                     </Text>
                   </View>
-                  <Pulsante
-                    testo={t('incasso.incassaCarta')}
-                    icona="card-outline"
+                  <PulsanteTapToPay
                     onPress={() => {
                       if (preventivo && !incasso.signed) {
                         setPoiIncassa(true)

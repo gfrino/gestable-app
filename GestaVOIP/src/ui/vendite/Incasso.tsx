@@ -89,12 +89,16 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
       },
     })
 
+  // iPhone senza Tap to Pay in questa versione dell'app: si dice subito, invece di cercare un lettore che non c'e'.
+  const tapMancante = !stato.test_mode && Platform.OS === 'ios' && !Platform.isPad && !TAP_TO_PAY_IOS
+
   // Ogni volta che il foglio si apre si riparte dall'importo (stato derivato dalla prop, senza effetto).
   const [eraAperto, setEraAperto] = useState(aperto)
   if (aperto !== eraAperto) {
     setEraAperto(aperto)
     if (aperto) {
-      setFase('importo')
+      // Diretto al Tap to Pay; la scelta dell'importo resta solo per chi la chiede dopo un errore.
+      setFase(tapMancante ? 'importo' : 'collega')
       setScelta(stato.deposit > 0 && stato.amount_paid === 0 ? 'acconto' : 'tutto')
       setAltro('')
       setMessaggio('')
@@ -105,14 +109,13 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
   const valuta = stato.currency
   const daIncassare = scelta === 'tutto' ? stato.due : scelta === 'acconto' ? stato.deposit : leggiImporto(altro)
   const importoValido = daIncassare > 0 && daIncassare <= stato.due + 0.005
-  // iPhone senza Tap to Pay in questa versione dell'app: si dice subito, invece di cercare un lettore che non c'e'.
-  const tapMancante = !stato.test_mode && Platform.OS === 'ios' && !Platform.isPad && !TAP_TO_PAY_IOS
 
   // Appena il foglio si apre ci si collega al lettore (la prima volta Tap to Pay si configura
   // e ci mette secondi): quando si preme «Incassa» e' gia' pronto. Un errore qui non si mostra,
   // si riprova al momento dell'incasso.
+  const daPagare = stato.due > 0
   useEffect(() => {
-    if (!aperto || tapMancante) {
+    if (!daPagare || tapMancante) {
       return
     }
     const p = collega(false).catch(() => {
@@ -120,7 +123,15 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
     })
     preparato.current = p
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aperto, tapMancante])
+  }, [daPagare, tapMancante])
+
+  // Il foglio si apre e parte subito l'incasso: nessuna schermata in mezzo.
+  useEffect(() => {
+    if (aperto && !tapMancante) {
+      void incassa()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aperto])
 
   /** Telefono collegato al lettore giusto (Tap to Pay, lettore Bluetooth o simulato). */
   async function collega(mostra = true) {
