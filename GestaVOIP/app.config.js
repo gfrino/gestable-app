@@ -149,6 +149,10 @@ module.exports = {
           bluetoothPeripheralPermission: 'GestABLE si collega al lettore di carte Stripe via Bluetooth.',
           bluetoothAlwaysUsagePermission: 'GestABLE si collega al lettore di carte Stripe via Bluetooth.',
           tapToPayCheck: true,
+          // Android: lo SDK Stripe vuole TerminalApplicationDelegate.onCreate nell'Application.
+          // Solo fuori dalle build iOS: cosi' l'impronta iOS (OTA) resta quella della build 26
+          // (per un OTA iOS: EAS_BUILD_PLATFORM=ios).
+          ...(buildIos ? {} : { appDelegate: true }),
         },
       ],
       [
