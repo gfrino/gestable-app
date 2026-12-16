@@ -4,7 +4,7 @@
  */
 
 import * as Application from 'expo-application'
-import { useFocusEffect } from 'expo-router'
+import { router, useFocusEffect } from 'expo-router'
 import * as Updates from 'expo-updates'
 import { useCallback, useState } from 'react'
 import Ionicons from '@expo/vector-icons/Ionicons'
@@ -35,6 +35,8 @@ import { useDisponibili } from '../ui/disponibili'
 import { Pulsante } from '../ui/Pulsante'
 import { MarchioOperatore } from '../ui/MarchioOperatore'
 import { Testata } from '../ui/Testata'
+import { etichettaTapToPay, SimboloTapToPay } from '../ui/vendite/PulsanteTapToPay'
+import { useTapToPay } from '../ui/vendite/TapToPay'
 import { raggio, spazio, useColori, type Colori } from '../ui/tema'
 
 function Riga({ titolo, testo, children, c }: { titolo: string; testo?: string; children?: React.ReactNode; c: Colori }) {
@@ -62,6 +64,7 @@ function aggiornamento(): string {
 export default function Impostazioni() {
   const c = useColori()
   const { sessione, esci } = useApp()
+  const tap = useTapToPay()
   const { disponibile, lineaCellulare } = useTelefono()
   const { scelta, cambia } = useLingua()
   const { aspetto, cambia: cambiaAspetto } = useAspetto()
@@ -425,6 +428,20 @@ export default function Impostazioni() {
           ) : null}
         </View>
         <Text style={[s.nota, { color: c.testo3 }]}>{t('impostazioni.schedeTesto')}</Text>
+
+        {tap.info?.enabled ? (
+          <View style={scheda}>
+            <Pressable
+              onPress={() => router.push('/tap-to-pay')}
+              accessibilityRole="button"
+              style={({ pressed }) => ({ backgroundColor: pressed ? c.superficie2 : 'transparent' })}
+            >
+              <Riga c={c} titolo={etichettaTapToPay()} testo={t('tap.impostazioniTesto')}>
+                <SimboloTapToPay size={24} color={c.testo} />
+              </Riga>
+            </Pressable>
+          </View>
+        ) : null}
 
         <View style={scheda}>
           <Pressable

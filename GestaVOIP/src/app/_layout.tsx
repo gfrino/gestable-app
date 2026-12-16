@@ -14,6 +14,7 @@ import { useColori } from '../ui/tema'
 import { Caricamento } from '../ui/Caricamento'
 import { InvitoNotifiche } from '../ui/InvitoNotifiche'
 import { ProviderIncasso } from '../ui/vendite/ProviderIncasso'
+import { PreparaTapToPay } from '../ui/vendite/TapToPay'
 
 // La schermata di avvio resta finche' l'apertura non e' pronta (ui/Apertura.tsx).
 SplashScreen.preventAutoHideAsync().catch(() => undefined)
@@ -88,6 +89,7 @@ function Navigazione() {
           <Stack.Screen name="contatti/nuovo" options={{ presentation: 'modal' }} />
           {/* Per tutti: la lingua si sceglie anche senza telefono. */}
           <Stack.Screen name="impostazioni" />
+          <Stack.Screen name="tap-to-pay" />
         </Stack.Protected>
         {/* Il telefono: solo con VOIP AI. */}
         <Stack.Protected guard={fase === 'dentro' && telefono}>
@@ -125,6 +127,7 @@ export default function Radice() {
               <>
                 <StatusBar style="auto" />
                 <ConLingua />
+                <PreparaTapToPay />
               </>
             </ProviderIncasso>
           </ProviderApp>

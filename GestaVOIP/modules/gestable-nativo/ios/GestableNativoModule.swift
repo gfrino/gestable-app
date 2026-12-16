@@ -170,6 +170,15 @@ public class GestableNativoModule: Module {
       CarPlayPonte.shared.aggiorna(d.dati())
     }.runOnQueue(.main)
 
+    /// Tap to Pay on iPhone: guida di Apple (iOS 18+).
+    Function("guidaTapToPayDisponibile") { () -> Bool in
+      return GuidaTapToPay.disponibile
+    }
+
+    AsyncFunction("mostraGuidaTapToPay") { () async -> Bool in
+      return await GuidaTapToPay.mostra(da: self.appContext?.utilities?.currentViewController())
+    }
+
     /// Spese: scanner degli scontrini (o una foto dalla galleria dove non c'e' la fotocamera).
     Function("scannerScontrini") { () -> Bool in
       return ScontrinoScanner.scannerDisponibile

@@ -11,8 +11,7 @@
  */
 
 import Ionicons from '@expo/vector-icons/Ionicons'
-import { requestNeededAndroidPermissions, useStripeTerminal, type Reader } from '@stripe/stripe-terminal-react-native'
-import Constants from 'expo-constants'
+import { useStripeTerminal, type Reader } from '@stripe/stripe-terminal-react-native'
 import * as Haptics from 'expo-haptics'
 import { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native'
@@ -23,7 +22,7 @@ import { importo } from '../formatoVendite'
 import { Foglio } from '../Foglio'
 import { Pulsante } from '../Pulsante'
 import { raggio, spazio, useColori } from '../tema'
-import { leggiConnessione, preparaIncasso } from './ProviderIncasso'
+import { collegaLettore, IPHONE, TAP_TO_PAY_IOS, useTapToPay } from './TapToPay'
 
 type Fase = 'importo' | 'collega' | 'carta' | 'registra' | 'pagato' | 'errore'
 
@@ -38,26 +37,6 @@ type Props = {
   stato: StatoIncasso
 }
 
-/** Tap to Pay su iPhone: solo nelle build con il permesso di Apple (entitlement). */
-const TAP_TO_PAY_IOS =
-  (Constants.expoConfig?.ios?.entitlements as Record<string, unknown> | undefined)?.['com.apple.developer.proximity-reader.payment.acceptance'] === true
-
-/**
- * Il lettore da usare tra quelli trovati. Lo Stripe M2 prima (venduto anche in
- * Svizzera e in Europa), poi il WisePad 3: il simulatore di Stripe elenca per primo
- * il Chipper 2X, che fuori dagli USA viene rifiutato al collegamento.
- */
-function sceltaLettore(lista: Reader.Type[]): Reader.Type | undefined {
-  const ordine: string[] = ['tapToPay', 'stripeM2', 'wisePad3', 'wisePad3s']
-  for (const tipo of ordine) {
-    const r = lista.find((x) => x.deviceType === tipo)
-    if (r) {
-      return r
-    }
-  }
-  return lista.find((x) => x.deviceType !== 'chipper2X' && x.deviceType !== 'chipper1X') ?? lista[0]
-}
-
 function attendi(ms: number) {
   return new Promise((ok) => setTimeout(ok, ms))
 }
@@ -70,27 +49,18 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
   const [messaggio, setMessaggio] = useState('')
   const [carta, setCarta] = useState('')
   const [incassato, setIncassato] = useState(0)
+  const [esito, setEsito] = useState<{ ok: boolean; importo: number; carta: string; quando: Date } | null>(null)
   const intento = useRef('')
-  const lettori = useRef<Reader.Type[]>([])
-  // Collegamento al lettore partito in anticipo, mentre si sceglie l'importo.
+  // Collegamento al lettore partito in anticipo (all'apertura del foglio o gia' all'avvio dell'app).
   const preparato = useRef<Promise<void> | null>(null)
-  // Lettore collegato e se in prova: un ref, perche' lo stato del hook in una funzione gia' partita e' vecchio.
-  const collegato = useRef<{ simulato: boolean } | null>(null)
+  const tap = useTapToPay()
 
-  const { initialize, isInitialized, discoverReaders, cancelDiscovering, connectReader, disconnectReader, connectedReader, retrievePaymentIntent, collectPaymentMethod, confirmPaymentIntent, cancelCollectPaymentMethod } =
-    useStripeTerminal({
-      onUpdateDiscoveredReaders: (r) => {
-        lettori.current = r
-      },
-      onDidRequestReaderDisplayMessage: (m) => setMessaggio(testoLettore(m)),
-      // Tap to Pay si scollega quando l'app va in background: al prossimo incasso ci si ricollega.
-      onDidDisconnect: () => {
-        collegato.current = null
-      },
-    })
+  const { cancelDiscovering, retrievePaymentIntent, collectPaymentMethod, confirmPaymentIntent, cancelCollectPaymentMethod } = useStripeTerminal({
+    onDidRequestReaderDisplayMessage: (m) => setMessaggio(testoLettore(m)),
+  })
 
   // iPhone senza Tap to Pay in questa versione dell'app: si dice subito, invece di cercare un lettore che non c'e'.
-  const tapMancante = !stato.test_mode && Platform.OS === 'ios' && !Platform.isPad && !TAP_TO_PAY_IOS
+  const tapMancante = !stato.test_mode && IPHONE && !TAP_TO_PAY_IOS
 
   // Ogni volta che il foglio si apre si riparte dall'importo (stato derivato dalla prop, senza effetto).
   const [eraAperto, setEraAperto] = useState(aperto)
@@ -103,6 +73,7 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
       setAltro('')
       setMessaggio('')
       setCarta('')
+      setEsito(null)
     }
   }
 
@@ -133,73 +104,9 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aperto])
 
-  /** Telefono collegato al lettore giusto (Tap to Pay, lettore Bluetooth o simulato). */
-  async function collega(mostra = true) {
-    preparaIncasso(server, ordine)
-    if (Platform.OS === 'android') {
-      const { error } = await requestNeededAndroidPermissions({
-        accessFineLocation: { title: t('incasso.posizioneTitolo'), message: t('incasso.posizioneTesto'), buttonPositive: t('incasso.continua') },
-      })
-      if (error) {
-        throw new Error(t('incasso.posizioneNegata'))
-      }
-    }
-    if (!isInitialized) {
-      const { error } = await initialize()
-      if (error && !/already/i.test(error.message)) {
-        throw new Error(error.message)
-      }
-    }
-    const conn = await leggiConnessione()
-    const ipad = Platform.OS === 'ios' && Platform.isPad
-    const simulato = conn.test_mode
-    // iPad: solo lettore Bluetooth. iPhone vero: Tap to Pay. iPhone in prova: Tap to Pay
-    // simulato, poi il lettore Bluetooth simulato (che su iOS e' un Chipper 2X, rifiutato
-    // fuori dagli USA: si prova solo se il primo non va).
-    const metodi: ('tapToPay' | 'bluetoothScan')[] = ipad ? ['bluetoothScan'] : simulato ? ['tapToPay', 'bluetoothScan'] : ['tapToPay']
-    const attuale = collegato.current ?? (connectedReader ? { simulato: !!connectedReader.simulated } : null)
-    if (attuale) {
-      // Gia' collegato: va bene se e' lo stesso modo (prova o vero).
-      if (attuale.simulato === simulato) {
-        return
-      }
-      collegato.current = null
-      await disconnectReader().catch(() => undefined)
-    }
-    let ultimoErrore = ''
-    for (const metodo of metodi) {
-      if (mostra) {
-        setMessaggio(metodo === 'tapToPay' && !simulato ? t('incasso.preparo') : simulato ? t('incasso.preparoProva') : t('incasso.cercoLettore'))
-      }
-      lettori.current = []
-      const ricerca = discoverReaders({ discoveryMethod: metodo, simulated: simulato } as Parameters<typeof discoverReaders>[0])
-      let trovato: Reader.Type | undefined
-      for (let i = 0; i < 150 && !trovato; i++) {
-        await attendi(200)
-        if (lettori.current.length) {
-          if (metodo === 'bluetoothScan') {
-            await attendi(800) // la lista dei lettori Bluetooth puo' arrivare a pezzi
-          }
-          trovato = sceltaLettore(lettori.current)
-        }
-      }
-      if (!trovato) {
-        await cancelDiscovering().catch(() => undefined)
-        const { error } = await ricerca
-        ultimoErrore = error?.message || (metodo === 'tapToPay' ? t('incasso.tapNonDisponibile') : t('incasso.nessunLettore'))
-        continue
-      }
-      if (metodo === 'bluetoothScan') {
-        await cancelDiscovering().catch(() => undefined)
-      }
-      const { error } = await connectReader({ discoveryMethod: metodo, reader: trovato, locationId: conn.location } as Parameters<typeof connectReader>[0])
-      if (!error) {
-        collegato.current = { simulato }
-        return
-      }
-      ultimoErrore = error.message
-    }
-    throw new Error(ultimoErrore || t('incasso.nessunLettore'))
+  /** Telefono collegato al lettore giusto: un solo collegamento per tutta l'app (TapToPay.tsx). */
+  function collega(mostra = true) {
+    return collegaLettore({ server, ordine, avvisa: mostra ? setMessaggio : undefined })
   }
 
   async function incassa() {
@@ -240,6 +147,7 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
         intento.current = ''
       }
       setMessaggio(e instanceof Error ? e.message : String(e))
+      setEsito({ ok: false, importo: daIncassare, carta: '', quando: new Date() })
       setFase('errore')
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error)
     }
@@ -271,6 +179,7 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
     }
     setIncassato(daIncassare)
     setCarta(ultimo?.card || '')
+    setEsito({ ok: true, importo: daIncassare, carta: ultimo?.card || '', quando: new Date() })
     setMessaggio(ultimo?.state === 'paid' ? '' : t('incasso.registraDopo'))
     setFase('pagato')
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
@@ -290,6 +199,24 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
       intento.current = ''
     }
     chiudi()
+  }
+
+  /** Ricevuta per il cliente (email, SMS, WhatsApp…), sia per un pagamento riuscito sia per uno rifiutato. */
+  async function inviaRicevuta() {
+    if (!esito) {
+      return
+    }
+    const righe = [
+      t(esito.ok ? 'tap.ricevutaOk' : 'tap.ricevutaNo'),
+      tap.info?.merchant || '',
+      `${t('tap.ricevutaOrdine')}: ${nomeOrdine}`,
+      `${t('tap.ricevutaImporto')}: ${importo(esito.importo, valuta)}`,
+      esito.carta ? `${t('tap.ricevutaCarta')}: ${esito.carta}` : '',
+      `${t('tap.ricevutaData')}: ${esito.quando.toLocaleString()}`,
+      esito.ok ? '' : t('tap.ricevutaNessunAddebito'),
+      stato.test_mode ? t('incasso.modoProva') : '',
+    ].filter(Boolean)
+    await Share.share({ title: t('tap.ricevuta'), message: righe.join('\n') })
   }
 
   async function condividiLink() {
@@ -369,6 +296,7 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
             <Text style={[s.messaggio, { color: c.testo2 }]}>
               {fase === 'registra' ? t('incasso.registro') : messaggio || t('incasso.preparo')}
             </Text>
+            {fase === 'collega' && tap.fase === 'aggiorno' ? <BarraConfigurazione progresso={tap.progresso} /> : null}
           </View>
         ) : null}
 
@@ -383,7 +311,8 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
             </Text>
             {carta ? <Text style={[s.messaggio, { color: c.testo2 }]}>{carta}</Text> : null}
             <Text style={[s.messaggio, { color: c.testo2 }]}>{messaggio || t('incasso.registrato')}</Text>
-            <Pulsante testo={t('comune.fine')} onPress={chiudi} />
+            <Pulsante testo={t('tap.inviaRicevuta')} icona="receipt-outline" onPress={() => void inviaRicevuta()} />
+            <Pulsante testo={t('comune.fine')} variante="tenue" onPress={chiudi} />
           </View>
         ) : null}
 
@@ -395,11 +324,26 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
             <Text style={[s.titoloEsito, { color: c.rosso }]}>{t('incasso.nonRiuscito')}</Text>
             <Text style={[s.messaggio, { color: c.testo2 }]}>{messaggio}</Text>
             <Pulsante testo={t('incasso.riprova')} onPress={() => void incassa()} />
+            {stato.payment_link ? <Pulsante testo={t('incasso.link')} variante="tenue" icona="share-outline" onPress={() => void condividiLink()} /> : null}
+            <Pulsante testo={t('tap.inviaRicevuta')} variante="tenue" icona="receipt-outline" onPress={() => void inviaRicevuta()} />
             <Pulsante testo={t('incasso.cambiaImporto')} variante="tenue" onPress={() => setFase('importo')} />
           </View>
         ) : null}
       </ScrollView>
     </Foglio>
+  )
+}
+
+/** Configurazione di Tap to Pay (la prima volta su un telefono): quanto manca. */
+export function BarraConfigurazione({ progresso }: { progresso: number }) {
+  const c = useColori()
+  return (
+    <View style={{ alignSelf: 'stretch', gap: 6 }} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: progresso }}>
+      <View style={{ height: 8, borderRadius: 4, backgroundColor: c.superficie2, overflow: 'hidden' }}>
+        <View style={{ width: `${Math.max(4, progresso)}%`, height: 8, borderRadius: 4, backgroundColor: c.primario }} />
+      </View>
+      <Text style={{ color: c.testo3, fontSize: 13, textAlign: 'center' }}>{t('tap.configuro', { percento: String(progresso) })}</Text>
+    </View>
   )
 }
 

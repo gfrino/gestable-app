@@ -1,30 +1,42 @@
 /**
- * Pulsante «Tap to Pay» del preventivo: colori e logo di Stripe, simbolo contactless.
- * Un'unica riga, come tutti i pulsanti dell'app.
+ * Pulsante di incasso nello stile chiesto da Apple per Tap to Pay on iPhone:
+ * il simbolo di sistema «wave.3.right.circle.fill» e la scritta «Tap to Pay on iPhone»
+ * (su Android «Tap to Pay»), sempre visibile e mai grigio. Un'unica riga.
  */
 
-import FontAwesome6 from '@expo/vector-icons/FontAwesome6'
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'
-import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { SymbolView } from 'expo-symbols'
+import { Platform, Pressable, StyleSheet, Text } from 'react-native'
 import { t } from '../../i18n'
-import { raggio } from '../tema'
+import { raggio, useColori } from '../tema'
 
-const VIOLA_STRIPE = '#635BFF'
+/** Il simbolo contactless di Apple su iOS, quello di Material su Android. */
+export function SimboloTapToPay({ size, color }: { size: number; color: string }) {
+  const android = <MaterialCommunityIcons name="contactless-payment" size={size} color={color} />
+  if (Platform.OS !== 'ios') {
+    return android
+  }
+  return <SymbolView name="wave.3.right.circle.fill" size={size} tintColor={color} fallback={android} />
+}
+
+export function etichettaTapToPay(): string {
+  return Platform.OS === 'ios' && !Platform.isPad ? t('tap.suIphone') : t('incasso.tapToPay')
+}
 
 export function PulsanteTapToPay({ onPress }: { onPress: () => void }) {
+  const c = useColori()
+  const testo = etichettaTapToPay()
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={t('incasso.tapToPay')}
-      style={({ pressed }) => [s.base, { opacity: pressed ? 0.8 : 1 }]}
+      accessibilityLabel={testo}
+      style={({ pressed }) => [s.base, { backgroundColor: c.testo, opacity: pressed ? 0.8 : 1 }]}
     >
-      <MaterialCommunityIcons name="contactless-payment" size={26} color="#FFFFFF" />
-      <Text style={s.testo} numberOfLines={1}>
-        {t('incasso.tapToPay')}
+      <SimboloTapToPay size={26} color={c.sfondo} />
+      <Text style={[s.testo, { color: c.sfondo }]} numberOfLines={1} adjustsFontSizeToFit>
+        {testo}
       </Text>
-      <View style={s.separatore} />
-      <FontAwesome6 name="stripe" size={30} color="#FFFFFF" brand />
     </Pressable>
   )
 }
@@ -33,19 +45,12 @@ const s = StyleSheet.create({
   base: {
     minHeight: 56,
     borderRadius: raggio.m,
-    backgroundColor: VIOLA_STRIPE,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
     paddingHorizontal: 20,
     marginTop: 8,
-    shadowColor: VIOLA_STRIPE,
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 4,
   },
-  testo: { color: '#FFFFFF', fontSize: 18, fontWeight: '700', flexShrink: 1 },
-  separatore: { width: StyleSheet.hairlineWidth, height: 22, backgroundColor: 'rgba(255,255,255,0.5)' },
+  testo: { fontSize: 18, fontWeight: '700', flexShrink: 1 },
 })

@@ -60,7 +60,9 @@ export function InvitoNotifiche() {
       return
     }
     return suTocco((d) => {
-      if (d.model === 'discuss.channel' && d.res_id) {
+      if (d.url === '/tap-to-pay') {
+        router.push('/tap-to-pay')
+      } else if (d.model === 'discuss.channel' && d.res_id) {
         router.push({ pathname: '/messaggi/[id]', params: { id: String(d.res_id), tipo: d.channel_type || 'chat', nome: d.name || '' } })
       } else if (d.model && d.res_id) {
         apriRecord(router, d.model, d.res_id, { nome: d.name })

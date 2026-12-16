@@ -84,6 +84,8 @@ type Modulo = {
   schermoInteroConsentito?(): boolean
   apriPermessoSchermoIntero?(): void
   sopraBlocco?(attivo: boolean): void
+  guidaTapToPayDisponibile?(): boolean
+  mostraGuidaTapToPay?(): Promise<boolean>
   scannerScontrini?(): boolean
   scansionaScontrino?(): Promise<string[]>
   scegliFotoScontrino?(): Promise<string[]>
@@ -192,4 +194,22 @@ export async function analizzaScontrinoAI(testo: string, categorie: string[]): P
 export function ascolta<K extends keyof Eventi>(nome: K, fn: Eventi[K]): () => void {
   const sub = modulo?.addListener(nome, fn)
   return () => sub?.remove()
+}
+
+/** Tap to Pay on iPhone: la guida ufficiale di Apple c'e' (iOS 18+, telefono adatto). */
+export function guidaTapToPayDisponibile(): boolean {
+  try {
+    return !!modulo?.guidaTapToPayDisponibile?.()
+  } catch {
+    return false
+  }
+}
+
+/** Apre la guida di Apple; false se non si e' aperta (l'app mostra la sua). */
+export async function mostraGuidaTapToPay(): Promise<boolean> {
+  try {
+    return !!(await modulo?.mostraGuidaTapToPay?.())
+  } catch {
+    return false
+  }
 }

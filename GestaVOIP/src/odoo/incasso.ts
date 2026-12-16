@@ -30,7 +30,9 @@ export type StatoIncasso = {
   payments: PagamentoFatto[]
 }
 
-export type Connessione = { secret: string; location: string; test_mode: boolean }
+export type Connessione = { secret: string; location: string; test_mode: boolean; can_accept_terms?: boolean; merchant?: string }
+/** Prima di ogni ordine: pagamenti con carta accesi, prova o vero, chi puo' accettare i termini Apple. */
+export type InfoTerminale = { enabled: boolean; test_mode: boolean; can_accept_terms: boolean; merchant: string }
 export type Intento = { id: string; client_secret: string; amount: number; currency: string }
 export type Conferma = { state: 'pending' | 'paid' | 'canceled' | 'error'; message: string; card: string; status: StatoIncasso }
 
@@ -51,6 +53,15 @@ export async function statoIncasso(server: string, ordine: number): Promise<Stat
       return null
     }
     throw e
+  }
+}
+
+/** Null se il server non ha il modulo 1.4.3 o non ha le Vendite. */
+export async function infoTerminale(server: string): Promise<InfoTerminale | null> {
+  try {
+    return await chiama<InfoTerminale>(server, '/gestable/stripe/info', {})
+  } catch {
+    return null
   }
 }
 

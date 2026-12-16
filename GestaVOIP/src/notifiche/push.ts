@@ -53,6 +53,8 @@ export type DatiNotifica = {
   message_id?: number
   channel_type?: string
   name?: string
+  /** Notifica locale dell'app (es. Tap to Pay): la schermata da aprire. */
+  url?: string
 }
 
 export function pushDisponibile(): boolean {
