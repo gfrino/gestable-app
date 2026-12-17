@@ -57,6 +57,67 @@ type Ascoltatori = {
 const PC_CONFIG = { iceServers: [] }
 const AUDIO = { audio: true, video: false }
 
+/** Quanto si aspetta al massimo la raccolta dei candidati ICE prima di mandare l'SDP. */
+const ATTESA_ICE_MS = 3000
+
+/**
+ * Asterisk non conosce il «trickle ICE»: i candidati devono essere gia' nell'SDP
+ * dell'INVITE (o della risposta). Su Android, senza STUN, react-native-webrtc
+ * finisce la raccolta in pochi millisecondi: l'evento «complete» puo' arrivare
+ * prima che setLocalDescription() risponda, e quella risposta riscrive
+ * localDescription con l'SDP senza candidati. JsSIP vede «complete» e manda
+ * quell'SDP: Asterisk risponde senza ICE e il telefono chiude con 488 (nessun
+ * audio). Qui si tengono i candidati arrivati, si aspetta la fine della
+ * raccolta e, se l'SDP ne e' rimasto senza, li si rimette dentro.
+ */
+function preparaIce(pc: RTCPeerConnection) {
+  const marcato = pc as RTCPeerConnection & { __gestableIce?: boolean }
+  if (marcato.__gestableIce) {
+    return
+  }
+  marcato.__gestableIce = true
+  const candidati: string[] = []
+  pc.addEventListener('icecandidate', (ev: RTCPeerConnectionIceEvent) => {
+    const c = ev.candidate?.candidate
+    if (c && !candidati.includes(c)) {
+      candidati.push(c)
+    }
+  })
+  const fineRaccolta = () =>
+    new Promise<void>((resolve) => {
+      if (pc.iceGatheringState === 'complete') {
+        resolve()
+        return
+      }
+      const timer = setTimeout(fatto, ATTESA_ICE_MS)
+      function fatto() {
+        clearTimeout(timer)
+        pc.removeEventListener('icegatheringstatechange', cambio)
+        resolve()
+      }
+      function cambio() {
+        if (pc.iceGatheringState === 'complete') {
+          fatto()
+        }
+      }
+      pc.addEventListener('icegatheringstatechange', cambio)
+    })
+  const originale = pc.setLocalDescription.bind(pc)
+  pc.setLocalDescription = (async (desc?: RTCSessionDescriptionInit) => {
+    await originale(desc as RTCSessionDescriptionInit)
+    await fineRaccolta()
+    const attuale = pc.localDescription
+    if (!attuale?.sdp || /^a=candidate:/m.test(attuale.sdp) || !candidati.length) {
+      return
+    }
+    const fine = attuale.sdp.endsWith('\r\n') ? '' : '\r\n'
+    const righe = candidati.map((c) => `${c.startsWith('a=') ? c : `a=${c}`}\r\n`).join('')
+    const sdp = `${attuale.sdp}${fine}${righe}a=end-of-candidates\r\n`
+    ;(pc as unknown as { localDescription: RTCSessionDescriptionInit }).localDescription =
+      new RTCSessionDescription({ type: attuale.type, sdp })
+  }) as typeof pc.setLocalDescription
+}
+
 /** Perche' una chiamata non e' partita o una registrazione e' fallita, in parole semplici. */
 export function motivoSip(causa: string | null | undefined): string {
   const chiavi: Record<string, string> = {
@@ -192,10 +253,19 @@ export class MotoreSip {
       mediaConstraints: AUDIO,
       extraHeaders,
       pcConfig: PC_CONFIG,
+      // Le definizioni di JsSIP descrivono male eventHandlers: e' { evento: funzione }.
+      eventHandlers: {
+        peerconnection: (e: { peerconnection: RTCPeerConnection }) => preparaIce(e.peerconnection),
+      } as never,
     })
   }
 
   rispondi(sessione: SessioneSip) {
+    if (sessione.connection) {
+      preparaIce(sessione.connection)
+    } else {
+      sessione.once('peerconnection', (e: { peerconnection: RTCPeerConnection }) => preparaIce(e.peerconnection))
+    }
     sessione.answer({ mediaConstraints: AUDIO, pcConfig: PC_CONFIG })
   }
 
