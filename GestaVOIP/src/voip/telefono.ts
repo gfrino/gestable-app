@@ -16,8 +16,8 @@
  * tasti (rispondi, rifiuta, riaggancia, muto, attesa) passano dal sistema
  * (sistema.ts), cosi' app, schermo bloccato, auricolari e CarPlay restano d'accordo.
  *
- * Non c'e' piu' il trasferimento: con SIP lo fa il centralino nel softphone di
- * Odoo. Il registro della chiamata lo chiude Asterisk, non il telefono.
+ * Trasferimento cieco a un collega: REFER verso Asterisk (trasferisci). Il
+ * registro della chiamata lo chiude Asterisk, non il telefono.
  */
 
 import * as SecureStore from 'expo-secure-store'
@@ -68,6 +68,8 @@ export type Chiamata = {
   avvisi: string[]
   /** Perche' la chiamata non e' riuscita, in parole semplici. */
   errore?: string
+  /** Passata a questo collega (trasferimento): la chiamata qui finisce. */
+  trasferitaA?: string
 }
 
 export type StatoTelefono = {
@@ -1241,6 +1243,23 @@ export class Telefono {
     // iPhone: non a CallKit, che spegnerebbe l'audio della chiamata (sistema.senzaAttesaDiSistema).
     if (Platform.OS !== 'ios') {
       sistema.attesa(c.uuid, si)
+    }
+  }
+
+  /**
+   * Passa la chiamata a un collega (trasferimento cieco). Asterisk fa squillare
+   * lui e chiude questa chiamata; se non risponde, in entrata va all'assistente.
+   * Errore se Asterisk non accetta: la chiamata resta qui.
+   */
+  async trasferisci(collega: { id: number; name: string }) {
+    const c = this.corrente
+    if (!c?.sessione || !this.motore || !c.sessione.isEstablished()) {
+      throw new Error(t('telefono.trasferimentoNonRiuscito'))
+    }
+    diagnostica.evento(c.diag, `refer u${collega.id}`)
+    await this.motore.trasferisci(c.sessione, collega.id)
+    if (this.corrente === c) {
+      this.aggiornaChiamata({ trasferitaA: collega.name })
     }
   }
 

@@ -23,6 +23,14 @@ export const it = {
   'telefono.riaggancia': 'Riaggancia',
   'telefono.rispondi': 'Rispondi',
   'telefono.rifiuta': 'Rifiuta',
+  'telefono.trasferisci': 'Trasferisci',
+
+  // Trasferimento a un collega
+  'telefono.passaA': 'Passa la chiamata a',
+  'telefono.passaAcollega': 'Passa la chiamata a {nome}',
+  'telefono.passataA': 'Passata a {nome}',
+  'telefono.nessunCollega': 'Nessun collega con il telefono.',
+  'telefono.trasferimentoNonRiuscito': 'Trasferimento non riuscito',
 
   // Uscita dell'audio
   'telefono.audio': 'Audio',
@@ -103,6 +111,12 @@ export const en: Record<keyof typeof it, string> = {
   'telefono.riaggancia': 'Hang up',
   'telefono.rispondi': 'Answer',
   'telefono.rifiuta': 'Decline',
+  'telefono.trasferisci': 'Transfer',
+  'telefono.passaA': 'Transfer the call to',
+  'telefono.passaAcollega': 'Transfer the call to {nome}',
+  'telefono.passataA': 'Transferred to {nome}',
+  'telefono.nessunCollega': 'No colleague has a phone.',
+  'telefono.trasferimentoNonRiuscito': 'Transfer failed',
 
   'telefono.audio': 'Audio',
   'telefono.vivavoce': 'Speaker',

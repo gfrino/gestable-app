@@ -279,6 +279,38 @@ export class MotoreSip {
     sessione.sendDTMF(cifre, { transportType: nelFlusso ? via.RFC2833 : via.INFO })
   }
 
+  /**
+   * Trasferimento cieco a un collega: REFER verso «xfer<utente>». Asterisk porta
+   * chi e' dall'altra parte da lui (VOIP AI 17.0.2.63+) e chiude questa chiamata.
+   * Si risolve quando Asterisk accetta (202), altrimenti errore.
+   */
+  trasferisci(sessione: SessioneSip, utente: number): Promise<void> {
+    return new Promise((fatto, errore) => {
+      let finito = false
+      const fine = (e?: Error) => {
+        if (finito) {
+          return
+        }
+        finito = true
+        clearTimeout(timer)
+        if (e) {
+          errore(e)
+        } else {
+          fatto()
+        }
+      }
+      const timer = setTimeout(() => fine(new Error(motivoSip('Request Timeout'))), 10_000)
+      sessione.refer(`sip:xfer${utente}@${this.host}`, {
+        // Le definizioni di JsSIP descrivono male eventHandlers: e' { evento: funzione }.
+        eventHandlers: {
+          requestSucceeded: () => fine(),
+          requestFailed: (e: { cause?: string }) => fine(new Error(motivoSip(e?.cause))),
+          failed: (e: { cause?: string }) => fine(new Error(motivoSip(e?.cause))),
+        } as never,
+      })
+    })
+  }
+
   /** Toglie la registrazione e chiude il collegamento (stop() di JsSIP manda prima l'UNREGISTER). */
   ferma() {
     this.fermato = true

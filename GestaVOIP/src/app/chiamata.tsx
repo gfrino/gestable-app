@@ -1,5 +1,5 @@
 /**
- * La chiamata in corso: muto, tastierino, audio, attesa. In arrivo (Android,
+ * La chiamata in corso: muto, tastierino, audio, attesa, trasferisci a un collega. In arrivo (Android,
  * o aperta dall'utente) anche Rispondi e Rifiuta.
  *
  * Si apre da sola quando una chiamata parte o viene accettata e si chiude
@@ -12,10 +12,10 @@
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useEffect, useState } from 'react'
-import { Animated, Easing, Image, Modal, Pressable, StyleSheet, Text, View } from 'react-native'
+import { ActivityIndicator, Alert, Animated, Easing, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { t } from '../i18n'
-import { schedaContatto, type SchedaContatto } from '../voip/api'
+import { colleghi as caricaColleghi, schedaContatto, type Collega, type SchedaContatto } from '../voip/api'
 import { useApp, useTelefono } from '../voip/Contesto'
 import { telefono, type Fase, type UscitaAudio } from '../voip/telefono'
 import { useDavanti } from '../ui/davanti'
@@ -217,6 +217,10 @@ export default function SchermataChiamata() {
   const [tastierino, setTastierino] = useState(false)
   const [toni, setToni] = useState('')
   const [sceltaAudio, setSceltaAudio] = useState(false)
+  // Trasferimento: la lista dei colleghi (null = si sta caricando) e a chi si sta passando.
+  const [sceltaCollega, setSceltaCollega] = useState(false)
+  const [lista, setLista] = useState<Collega[] | null>(null)
+  const [passando, setPassando] = useState<number | null>(null)
   const router = useRouter()
   const davanti = useDavanti()
 
@@ -246,10 +250,36 @@ export default function SchermataChiamata() {
     return <View style={{ flex: 1, backgroundColor: c.sfondo }} />
   }
 
+  const apriColleghi = () => {
+    if (!sessione) {
+      return
+    }
+    setLista(null)
+    setSceltaCollega(true)
+    caricaColleghi(sessione.server)
+      // Prima chi e' raggiungibile, poi per interno.
+      .then((r) => setLista([...r].sort((a, b) => Number(b.available) - Number(a.available) || a.extension.localeCompare(b.extension, undefined, { numeric: true }))))
+      .catch(() => setLista([]))
+  }
+
+  const passaA = async (collega: Collega) => {
+    setPassando(collega.id)
+    try {
+      await telefono.trasferisci(collega)
+      setSceltaCollega(false)
+    } catch (e) {
+      Alert.alert(t('telefono.trasferimentoNonRiuscito'), e instanceof Error ? e.message : '')
+    } finally {
+      setPassando(null)
+    }
+  }
+
   const connessa = chiamata.fase === 'connessa'
   const squilla = ['composizione', 'squillo', 'in-arrivo'].includes(chiamata.fase)
   const inArrivo = chiamata.fase === 'in-arrivo'
-  const stato = connessa ? cronometro(chiamata.inizio) : FASI[chiamata.fase] ? t(FASI[chiamata.fase]) : ''
+  const stato = chiamata.trasferitaA
+    ? t('telefono.passataA', { nome: chiamata.trasferitaA })
+    : connessa ? cronometro(chiamata.inizio) : FASI[chiamata.fase] ? t(FASI[chiamata.fase]) : ''
   const nome = scheda?.nome || chiamata.nome || ''
   const avviso = avvisoChiamata(chiamata.avvisi, chiamata.errore)
   const colorePunto = chiamata.fase === 'riconnessione' ? c.ambra : connessa ? c.verde : c.testo3
@@ -355,6 +385,7 @@ export default function SchermataChiamata() {
             disabilitato={audio.length < 2}
           />
           <Tasto c={c} icona="pause" testo={t('telefono.attesa')} attivo={chiamata.attesa} onPress={() => void telefono.attesa()} disabilitato={!connessa} />
+          <Tasto c={c} icona="arrow-redo" testo={t('telefono.trasferisci')} onPress={apriColleghi} disabilitato={!connessa || !!chiamata.trasferitaA} />
         </View>
       )}
 
@@ -408,6 +439,41 @@ export default function SchermataChiamata() {
               </Pressable>
             ))}
           </View>
+        </Pressable>
+      </Modal>
+
+      <Modal visible={sceltaCollega} transparent animationType="fade" onRequestClose={() => setSceltaCollega(false)}>
+        <Pressable style={s.velo} onPress={() => passando === null && setSceltaCollega(false)}>
+          <Pressable style={[s.foglio, { backgroundColor: c.superficie, maxHeight: '70%' }]} onPress={() => undefined}>
+            <Text style={[s.foglioTitolo, { color: c.testo }]}>{t('telefono.passaA')}</Text>
+            {lista === null ? (
+              <ActivityIndicator color={c.primario} style={{ padding: spazio.xl }} />
+            ) : lista.length === 0 ? (
+              <Text style={[s.foglioTesto, { color: c.testo2, paddingHorizontal: spazio.xl, paddingVertical: spazio.l }]}>
+                {t('telefono.nessunCollega')}
+              </Text>
+            ) : (
+              <ScrollView>
+                {lista.map((g) => (
+                  <Pressable
+                    key={g.id}
+                    style={({ pressed }) => [s.foglioVoce, { opacity: passando !== null && passando !== g.id ? 0.4 : pressed ? 0.7 : 1 }]}
+                    disabled={passando !== null}
+                    onPress={() => void passaA(g)}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('telefono.passaAcollega', { nome: g.name })}
+                  >
+                    <View style={[s.punto, { backgroundColor: g.available ? c.verde : c.testo3 }]} />
+                    <Text style={[s.foglioTesto, { color: c.testo, flex: 1 }]} numberOfLines={1}>
+                      {g.name}
+                    </Text>
+                    {g.extension ? <Text style={[s.foglioTesto, { color: c.testo3 }]}>{g.extension}</Text> : null}
+                    {passando === g.id ? <ActivityIndicator color={c.primario} /> : null}
+                  </Pressable>
+                ))}
+              </ScrollView>
+            )}
+          </Pressable>
         </Pressable>
       </Modal>
 
