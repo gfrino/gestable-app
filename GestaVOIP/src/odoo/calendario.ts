@@ -320,6 +320,8 @@ export type Opzioni = {
   mostraCome: Scelta[]
   haNote: boolean
   haVideo: boolean
+  /** Modulo google_calendar: Odoo crea il link Google Meet sincronizzando con Google. */
+  haMeet: boolean
   haRipetizione: boolean
 }
 
@@ -351,6 +353,7 @@ export async function opzioniEvento(server: string): Promise<Opzioni> {
     mostraCome: scelte('show_as'),
     haNote: 'notes' in campi,
     haVideo: 'videocall_location' in campi,
+    haMeet: 'videocall_location' in campi && !!campi.videocall_source?.selection?.some(([v]) => v === GOOGLE_MEET),
     haRipetizione: 'recurrency' in campi,
   }
 }
@@ -424,6 +427,18 @@ export async function cercaUtenti(server: string, testo: string): Promise<Person
     limit: 60,
   })
   return r.map((u) => ({ id: u.id, nome: u.name, email: u.login, azienda: '' }))
+}
+
+/**
+ * Nel modulo, `video` uguale a GOOGLE_MEET: «crea un Google Meet». Il link non
+ * si chiede prima: lo crea il modulo google_calendar di Odoo quando manda il
+ * nuovo evento a Google (solo se l'evento non ha ne' luogo ne' link video).
+ */
+export const GOOGLE_MEET = 'google_meet'
+
+/** Un link di Google Meet (meet.google.com/...). */
+export function eMeet(url: string): boolean {
+  return url.includes('meet.google.com')
 }
 
 /** Un link di videochiamata di Odoo (Discuss), nuovo. */
@@ -531,8 +546,19 @@ export async function salvaEvento(
   if (m.organizzatoreId) {
     v.user_id = m.organizzatoreId
   }
+  // Google Meet nuovo: Odoo lo chiede a Google solo senza luogo e senza link,
+  // quindi il luogo si scrive dopo, quando il Meet esiste gia'.
+  let luogoDopo: string | false = false
   if ('videocall_location' in campi) {
-    v.videocall_location = m.video.trim() || false
+    if (m.video === GOOGLE_MEET) {
+      if (id === null) {
+        v.videocall_location = false
+        luogoDopo = v.location as string | false
+        v.location = false
+      }
+    } else {
+      v.videocall_location = m.video.trim() || false
+    }
   }
   if (!prima || m.descrizione.trim() !== prima.descrizione.trim()) {
     v.description = m.descrizione.trim() ? htmlDaTesto(m.descrizione) : false
@@ -568,7 +594,11 @@ export async function salvaEvento(
     if (!m.invitati.some((p) => p.id === io)) {
       v.partner_ids = [[6, 0, [io, ...m.invitati.map((p) => p.id)]]]
     }
-    return callKw<Id>(server, 'calendar.event', 'create', [v])
+    const nuovo = await callKw<Id>(server, 'calendar.event', 'create', [v])
+    if (luogoDopo) {
+      await callKw<boolean>(server, 'calendar.event', 'write', [[nuovo], { location: luogoDopo }])
+    }
+    return nuovo
   }
   if (prima?.inSerie && ambito) {
     v.recurrence_update = ambito

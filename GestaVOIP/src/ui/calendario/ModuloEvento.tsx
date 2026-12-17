@@ -30,6 +30,8 @@ import {
   giornoChiave,
   lettereGiorni,
   linkVideoOdoo,
+  GOOGLE_MEET,
+  eMeet,
   nomeGiorno,
   fraseOrdinale,
   opzioniEvento,
@@ -191,7 +193,8 @@ export function ModuloEvento({ id, giorno }: { id: number | null; giorno?: strin
           invitati: [{ id: io, nome, email: sessione?.utente.login || '', azienda: '' }],
           organizzatoreId: uid,
           luogo: '',
-          video: '',
+          // Come in Odoo con google_calendar: Google Meet di default.
+          video: o.haMeet ? GOOGLE_MEET : '',
           descrizione: '',
           note: '',
           etichette: [],
@@ -290,9 +293,13 @@ export function ModuloEvento({ id, giorno }: { id: number | null; giorno?: strin
     cambia({ ripetizione: { ...base, ...parte } })
   }
 
-  async function sceltaVideo(tipo: 'nessuna' | 'odoo' | 'link') {
+  async function sceltaVideo(tipo: 'nessuna' | 'meet' | 'odoo' | 'link') {
     if (tipo === 'nessuna') {
       cambia({ video: '' })
+    } else if (tipo === 'meet') {
+      if (!eMeet(m!.video)) {
+        cambia({ video: prima && eMeet(prima.video) ? prima.video : GOOGLE_MEET })
+      }
     } else if (tipo === 'odoo') {
       if (!m!.video.includes(VIDEO_ODOO)) {
         try {
@@ -302,7 +309,8 @@ export function ModuloEvento({ id, giorno }: { id: number | null; giorno?: strin
         }
       }
     } else {
-      cambia({ video: m!.video.includes(VIDEO_ODOO) ? '' : m!.video || 'https://' })
+      const via = m!.video.includes(VIDEO_ODOO) || m!.video === GOOGLE_MEET || eMeet(m!.video)
+      cambia({ video: via ? 'https://' : m!.video || 'https://' })
     }
   }
 
@@ -331,7 +339,15 @@ export function ModuloEvento({ id, giorno }: { id: number | null; giorno?: strin
     }
   }
 
-  const video = !m.video ? 'nessuna' : m.video.includes(VIDEO_ODOO) ? 'odoo' : 'link'
+  const video = !m.video
+    ? 'nessuna'
+    : m.video === GOOGLE_MEET || eMeet(m.video)
+      ? 'meet'
+      : m.video.includes(VIDEO_ODOO)
+        ? 'odoo'
+        : 'link'
+  // Un Meet nuovo lo crea Odoo solo per un evento nuovo; uno esistente resta.
+  const conMeet = opzioni.haMeet && (id === null || video === 'meet' || !!(prima && eMeet(prima.video)))
   const r = m.ripetizione
   const unita = r ? TIPI.find((x) => x.tipo === r.tipo)!.unita : ''
   const campo = [s.campo, { backgroundColor: c.sfondo, borderColor: c.bordo, color: c.testo }]
@@ -438,6 +454,9 @@ export function ModuloEvento({ id, giorno }: { id: number | null; giorno?: strin
                 <Text style={[s.sotto, { color: c.testo2 }]}>{t('calendario.videochiamata')}</Text>
                 <View style={s.chips}>
                   <Chip testo={t('calendario.nessuna')} attivo={video === 'nessuna'} onPress={() => void sceltaVideo('nessuna')} />
+                  {conMeet ? (
+                    <Chip testo="Google Meet" attivo={video === 'meet'} onPress={() => void sceltaVideo('meet')} />
+                  ) : null}
                   <Chip testo="Odoo" attivo={video === 'odoo'} onPress={() => void sceltaVideo('odoo')} />
                   <Chip testo={t('calendario.altroLink')} attivo={video === 'link'} onPress={() => void sceltaVideo('link')} />
                 </View>
@@ -453,10 +472,12 @@ export function ModuloEvento({ id, giorno }: { id: number | null; giorno?: strin
                     keyboardType="url"
                     accessibilityLabel={t('calendario.linkVideo')}
                   />
-                ) : video === 'odoo' ? (
+                ) : video === 'odoo' || (video === 'meet' && m.video !== GOOGLE_MEET) ? (
                   <Text style={[s.sotto, { color: c.testo3 }]} numberOfLines={1}>
                     {m.video}
                   </Text>
+                ) : video === 'meet' ? (
+                  <Text style={[s.sotto, { color: c.testo3 }]}>{t('calendario.meetAlSalvataggio')}</Text>
                 ) : null}
               </>
             ) : null}

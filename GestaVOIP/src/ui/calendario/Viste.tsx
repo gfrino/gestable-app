@@ -16,7 +16,7 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import { useState, type ReactElement } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type RefreshControlProps } from 'react-native'
 import { loc, t, tn } from '../../i18n'
-import { delGiorno, giornoChiave, giornoEsteso, lettereGiorni, oraBreve, type Evento } from '../../odoo/calendario'
+import { delGiorno, eMeet, giornoChiave, giornoEsteso, lettereGiorni, oraBreve, type Evento } from '../../odoo/calendario'
 import { raggio, spazio, useColori } from '../tema'
 import { useDiChi } from './Team'
 
@@ -175,7 +175,7 @@ export function CartaEvento({ evento: e, adesso, larghezzaOre, onPress }: Carta)
         {e.video ? (
           <View style={s.dettaglio}>
             <Ionicons name="videocam-outline" size={14} color={c.testo2} />
-            <Text style={[s.dettaglioTesto, { color: c.testo2 }]}>{t('calendario.videochiamata')}</Text>
+            <Text style={[s.dettaglioTesto, { color: c.testo2 }]}>{eMeet(e.video) ? 'Google Meet' : t('calendario.videochiamata')}</Text>
           </View>
         ) : null}
         {e.partecipanti > 1 ? (
@@ -241,7 +241,7 @@ function RigaSettimana({ evento: e, adesso, larghezzaOre, primo, onPress }: { ev
           <View style={s.dettaglio}>
             <Ionicons name={e.luogo ? 'location-outline' : 'videocam-outline'} size={13} color={c.testo3} />
             <Text style={[s.dettaglio7, { color: c.testo2 }]} numberOfLines={1}>
-              {e.luogo || t('calendario.videochiamata')}
+              {e.luogo || (eMeet(e.video) ? 'Google Meet' : t('calendario.videochiamata'))}
             </Text>
           </View>
         ) : null}
