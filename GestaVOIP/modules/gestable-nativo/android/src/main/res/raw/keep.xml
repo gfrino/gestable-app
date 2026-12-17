@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- La suoneria e' letta solo da un URI android.resource://: senza questo la riduzione delle risorse la toglierebbe. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@raw/squillo_gestable" />

@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
-import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -29,7 +28,11 @@ import io.wazo.callkeep.VoiceConnectionService
  *   dice al JavaScript (endCall), che rifiuta l'INVITE SIP.
  */
 object ChiamataInArrivo {
-  const val CANALE = "chiamate"
+  // Il suono di un canale non si puo' cambiare dopo che e' stato creato: per la
+  // suoneria di GestABLE (res/raw/squillo_gestable) serve un canale nuovo, e il
+  // vecchio «chiamate» (suoneria del telefono) si toglie.
+  const val CANALE = "chiamate_squillo_gestable"
+  private const val CANALE_VECCHIO = "chiamate"
   private const val CANALE_IN_CORSO = "chiamata_in_corso"
   private const val ID_NOTIFICA = 4711
   const val EXTRA_UUID = "uuid"
@@ -42,6 +45,9 @@ object ChiamataInArrivo {
   private fun canali(context: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val nm = gestore(context)
+    if (nm.getNotificationChannel(CANALE_VECCHIO) != null) {
+      nm.deleteNotificationChannel(CANALE_VECCHIO)
+    }
     if (nm.getNotificationChannel(CANALE) == null) {
       val audio = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
@@ -49,7 +55,8 @@ object ChiamataInArrivo {
         .build()
       val canale = NotificationChannel(CANALE, "Chiamate in arrivo", NotificationManager.IMPORTANCE_HIGH).apply {
         description = "Squillo e schermata delle chiamate di GestABLE"
-        setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), audio)
+        // Suoneria serena di GestABLE; chi vuole altro la cambia nelle impostazioni del canale.
+        setSound(Uri.parse("android.resource://${context.packageName}/raw/squillo_gestable"), audio)
         enableVibration(true)
         vibrationPattern = longArrayOf(0, 1000, 1000)
         lockscreenVisibility = Notification.VISIBILITY_PUBLIC
