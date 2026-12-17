@@ -162,17 +162,20 @@ export function Incasso({ aperto, chiudi, pagato, server, ordine, nomeOrdine, st
     const id = intento.current
     intento.current = ''   // da qui in poi il pagamento e' fatto: mai piu' annullarlo
     // Il server rilegge da Stripe; se la rete cade riprova, poi ci pensa il server (cron ogni 10 minuti).
+    // La prima registrazione in Odoo (transazione, ordine, contabilita') puo' durare piu' del
+    // timeout di una chiamata: si richiede per un minuto, finche' Odoo risponde «pagato».
     let ultimo: Conferma | null = null
-    for (let tentativo = 0; tentativo < 4; tentativo++) {
+    const fine = Date.now() + 60_000
+    while (Date.now() < fine) {
       try {
         ultimo = await confermaPagamento(server, ordine, id)
         if (ultimo.state !== 'pending') {
           break
         }
       } catch {
-        // rete o server occupato: si riprova
+        // rete lenta o Odoo ancora occupato con la prima registrazione: si riprova
       }
-      await attendi(1500 * (tentativo + 1))
+      await attendi(2000)
     }
     if (ultimo?.state === 'error') {
       throw new Error(ultimo.message)
