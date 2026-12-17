@@ -176,7 +176,7 @@ public class GestableNativoModule: Module {
     }
 
     AsyncFunction("mostraGuidaTapToPay") { () async -> Bool in
-      return await GuidaTapToPay.mostra(da: self.appContext?.utilities?.currentViewController())
+      return await GuidaTapToPay.mostra()
     }
 
     /// Spese: scanner degli scontrini (o una foto dalla galleria dove non c'e' la fotocamera).
