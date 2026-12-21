@@ -87,6 +87,7 @@ export const it = {
 
   // Modulo nuovo / modifica
   'calendario.modificaTitolo': 'Modifica',
+  'calendario.durata': 'Durata',
   'calendario.durata30': '30 min',
   'calendario.durata60': '1 h',
   'calendario.durata90': '1 h 30',
@@ -257,6 +258,7 @@ export const en: Record<keyof typeof it, string> = {
   'calendario.ordinaleUltimo': 'last',
 
   'calendario.modificaTitolo': 'Edit event',
+  'calendario.durata': 'Duration',
   'calendario.durata30': '30 min',
   'calendario.durata60': '1 hr',
   'calendario.durata90': '1.5 hr',

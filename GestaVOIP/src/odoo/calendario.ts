@@ -568,18 +568,25 @@ export async function salvaEvento(
   if (m.organizzatoreId) {
     v.user_id = m.organizzatoreId
   }
-  // Google Meet nuovo: Odoo lo chiede a Google solo senza luogo e senza link,
-  // quindi il luogo si scrive dopo, quando il Meet esiste gia'.
-  let luogoDopo: string | false = false
+  // Odoo (google_calendar) chiede a Google un Meet per ogni evento nuovo senza
+  // luogo e senza link. Meet scelto: si crea senza luogo e il luogo si scrive
+  // dopo, quando il Meet esiste gia'. Nessuna videochiamata: si crea con un
+  // luogo provvisorio (uno spazio), cosi' Odoo non chiede il Meet, e poi lo si
+  // toglie; dopo il primo invio a Google Odoo non lo chiede piu'.
+  let luogoDopo: string | false | undefined
   if ('videocall_location' in campi) {
     if (m.video === GOOGLE_MEET) {
       if (id === null) {
         v.videocall_location = false
-        luogoDopo = v.location as string | false
+        luogoDopo = (v.location as string | false) || undefined
         v.location = false
       }
     } else {
       v.videocall_location = m.video.trim() || false
+      if (id === null && !v.videocall_location && !v.location && campi.videocall_source?.selection?.some(([x]) => x === GOOGLE_MEET)) {
+        v.location = ' '
+        luogoDopo = false
+      }
     }
   }
   if (!prima || m.descrizione.trim() !== prima.descrizione.trim()) {
@@ -617,7 +624,7 @@ export async function salvaEvento(
       v.partner_ids = [[6, 0, [io, ...m.invitati.map((p) => p.id)]]]
     }
     const nuovo = await callKw<Id>(server, 'calendar.event', 'create', [v])
-    if (luogoDopo) {
+    if (luogoDopo !== undefined) {
       await callKw<boolean>(server, 'calendar.event', 'write', [[nuovo], { location: luogoDopo }])
     }
     return nuovo

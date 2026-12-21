@@ -90,16 +90,21 @@ const giornoBreve = (d: Date) => {
   return x.charAt(0).toUpperCase() + x.slice(1)
 }
 
-function Chip({ testo, attivo, onPress }: { testo: string; attivo: boolean; onPress: () => void }) {
+/** `stretto`: chip che dividono una riga in parti uguali (durate), senza spunta. */
+function Chip({ testo, attivo, onPress, stretto }: { testo: string; attivo: boolean; onPress: () => void; stretto?: boolean }) {
   const c = useColori()
   return (
     <Pressable
       onPress={onPress}
-      style={[s.chip, { borderColor: attivo ? c.primario : c.bordo, backgroundColor: attivo ? c.primarioTenue : c.superficie }]}
+      style={[
+        s.chip,
+        stretto && s.chipStretto,
+        { borderColor: attivo ? c.primario : c.bordo, backgroundColor: attivo ? c.primarioTenue : c.superficie },
+      ]}
       accessibilityRole="button"
       accessibilityState={{ selected: attivo }}
     >
-      {attivo ? <Ionicons name="checkmark" size={15} color={c.primario} /> : null}
+      {attivo && !stretto ? <Ionicons name="checkmark" size={15} color={c.primario} /> : null}
       <Text style={[s.chipTesto, { color: attivo ? c.primario : c.testo }]} numberOfLines={1}>
         {testo}
       </Text>
@@ -384,15 +389,19 @@ export function ModuloEvento({ id, giorno }: { id: number | null; giorno?: strin
               {!m.tuttoIlGiorno ? <Bottone testo={ora(m.fine)} onPress={() => setAperto('oraFine')} etichetta={t('calendario.oraFine')} /> : null}
             </View>
             {!m.tuttoIlGiorno ? (
-              <View style={s.chips}>
-                {DURATE.map((minuti) => (
-                  <Chip
-                    key={minuti}
-                    testo={t(`calendario.durata${minuti}`)}
-                    attivo={durata === minuti * 60_000}
-                    onPress={() => cambia({ fine: new Date(m.inizio.getTime() + minuti * 60_000) })}
-                  />
-                ))}
+              <View style={s.durate}>
+                <Text style={[s.sotto, { color: c.testo2 }]}>{t('calendario.durata')}</Text>
+                <View style={s.chipsRiga}>
+                  {DURATE.map((minuti) => (
+                    <Chip
+                      key={minuti}
+                      stretto
+                      testo={t(`calendario.durata${minuti}`)}
+                      attivo={durata === minuti * 60_000}
+                      onPress={() => cambia({ fine: new Date(m.inizio.getTime() + minuti * 60_000) })}
+                    />
+                  ))}
+                </View>
               </View>
             ) : null}
           </Sezione>
@@ -751,6 +760,9 @@ const s = StyleSheet.create({
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spazio.s },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 36, paddingHorizontal: 12, borderRadius: 18, borderWidth: 1 },
   chipTesto: { fontSize: 14, fontWeight: '700' },
+  durate: { gap: 6 },
+  chipsRiga: { flexDirection: 'row', gap: 6 },
+  chipStretto: { flex: 1, minWidth: 0, justifyContent: 'center', paddingHorizontal: 2 },
   persona: { flexDirection: 'row', alignItems: 'center', gap: spazio.m, minHeight: 44 },
   nome: { fontSize: 15, fontWeight: '600' },
   sotto: { fontSize: 13 },
