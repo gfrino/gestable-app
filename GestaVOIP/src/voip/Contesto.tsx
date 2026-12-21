@@ -3,7 +3,7 @@
  */
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { Alert } from 'react-native'
+import { Alert, AppState } from 'react-native'
 import { t } from '../i18n'
 import { avvisoProva, messaggioNonAutorizzato, messaggioNonVerificabile, verificaServer as autorizzato } from '../odoo/autorizzati'
 import { accedi, accediDallaPagina, confermaCodice, dimenticaContesto, ErroreOdoo, esci, infoServer, infoSessione, sessioneAutomatica, type InfoServer, type Utente } from '../odoo/client'
@@ -17,6 +17,27 @@ import { togliTelefono } from '../notifiche/push'
 import { ascolta, chiediSiri, prendiNumeroInAttesa } from '../../modules/gestable-nativo'
 
 type Fase = 'caricamento' | 'fuori' | 'dentro'
+
+/**
+ * Odoo chiude la sessione dopo 7 giorni in cui non e' stata rinnovata
+ * (`sessions.max_inactivity_seconds`, 604800 s) e il cookie scade insieme.
+ * Le schermate native dell'app non la rinnovano: lo fa solo
+ * /web/session/get_session_info (touch). Si chiama all'avvio e quando l'app
+ * torna davanti, al massimo ogni 12 ore.
+ */
+const RINNOVO_MS = 12 * 60 * 60 * 1000
+let ultimoRinnovo = 0
+
+function rinnovaSessione(server: string) {
+  if (Date.now() - ultimoRinnovo < RINNOVO_MS) {
+    return
+  }
+  ultimoRinnovo = Date.now()
+  // Senza rete si riprova al prossimo ritorno davanti.
+  infoSessione(server).catch(() => {
+    ultimoRinnovo = 0
+  })
+}
 
 type ValoreApp = {
   fase: Fase
@@ -77,6 +98,20 @@ export function ProviderApp({ children }: { children: ReactNode }) {
       vivo = false
     }
   }, [chiudiLocale])
+
+  // La sessione Odoo non deve scadere solo perche' si usano le schermate native.
+  useEffect(() => {
+    if (!sessione) {
+      return
+    }
+    rinnovaSessione(sessione.server)
+    const sub = AppState.addEventListener('change', (stato) => {
+      if (stato === 'active') {
+        rinnovaSessione(sessione.server)
+      }
+    })
+    return () => sub.remove()
+  }, [sessione])
 
   // Senza VOIP AI Siri, Apple Intelligence e i Recenti del Telefono chiamano dalla SIM
   // (e la chiamata finisce nei Recenti dell'app).
