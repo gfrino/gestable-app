@@ -113,7 +113,7 @@ export function SceltaColleghi({ aperto, server, uid, scelti, chiudi, cambia }: 
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: preso }}
               >
-                <Avatar url={urlAvatar(server, 'res.users', item.uid)} nome={item.nome} lato={40} />
+                <Avatar url={item.uid ? urlAvatar(server, 'res.users', item.uid) : urlAvatar(server, 'res.partner', item.partnerId)} nome={item.nome} lato={40} />
                 <Text style={[s.nome, { color: c.testo }]} numberOfLines={1}>
                   {item.nome}
                 </Text>

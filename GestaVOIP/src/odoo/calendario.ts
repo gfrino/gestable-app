@@ -394,17 +394,39 @@ export async function creaInvitato(server: string, email: string): Promise<Perso
   return { id, nome: e, email: e, azienda: '' }
 }
 
-export type Collega = { uid: Id; partnerId: Id; nome: string }
+/** `uid` null: dipendente senza utente Odoo (si segue il suo contatto di lavoro). */
+export type Collega = { uid: Id | null; partnerId: Id; nome: string }
 
-/** I colleghi (utenti interni attivi, io escluso), per il calendario del team. */
+/**
+ * I colleghi per il calendario del team: utenti interni attivi (io escluso) e
+ * dipendenti senza utente (hr.employee.public, il loro contatto di lavoro e'
+ * quello messo tra i partecipanti). Senza il modulo Dipendenti, solo gli utenti.
+ */
 export async function colleghi(server: string, uid: number): Promise<Collega[]> {
-  const r = await callKw<{ id: Id; name: string; partner_id: M2o }[]>(server, 'res.users', 'search_read', [], {
-    domain: [['share', '=', false], ['id', '!=', uid]],
-    fields: ['name', 'partner_id'],
-    order: 'name asc',
-    limit: 300,
-  })
-  return r.filter((u) => u.partner_id).map((u) => ({ uid: u.id, partnerId: (u.partner_id as [Id, string])[0], nome: u.name }))
+  const [utenti, dipendenti] = await Promise.all([
+    callKw<{ id: Id; name: string; partner_id: M2o }[]>(server, 'res.users', 'search_read', [], {
+      domain: [['share', '=', false], ['id', '!=', uid]],
+      fields: ['name', 'partner_id'],
+      order: 'name asc',
+      limit: 300,
+    }),
+    callKw<{ id: Id; name: string; work_contact_id: M2o }[]>(server, 'hr.employee.public', 'search_read', [], {
+      domain: [['user_id', '=', false], ['work_contact_id', '!=', false]],
+      fields: ['name', 'work_contact_id'],
+      order: 'name asc',
+      limit: 300,
+    }).catch(() => []),
+  ])
+  const lista: Collega[] = utenti.filter((u) => u.partner_id).map((u) => ({ uid: u.id, partnerId: (u.partner_id as [Id, string])[0], nome: u.name }))
+  const visti = new Set(lista.map((x) => x.partnerId))
+  for (const d of dipendenti) {
+    const partnerId = (d.work_contact_id as [Id, string])[0]
+    if (!visti.has(partnerId)) {
+      visti.add(partnerId)
+      lista.push({ uid: null, partnerId, nome: d.name })
+    }
+  }
+  return lista.sort((a, b) => a.nome.localeCompare(b.nome))
 }
 
 /** Un colore per collega, sempre lo stesso (si distinguono a colpo d'occhio, chiari e scuri). */
