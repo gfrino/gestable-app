@@ -3,7 +3,7 @@
  * la prima volta, spiega a cosa servono prima della domanda di iOS (chi capisce
  * perche' le chiediamo dice di si'). Toccando una notifica si apre la chat.
  *
- * Non fa nulla se il server non ha il modulo GestABLE o su Android (vedi notifiche/push.ts).
+ * Non fa nulla se il server non ha il modulo GestABLE (vedi notifiche/push.ts).
  */
 
 import Ionicons from '@expo/vector-icons/Ionicons'

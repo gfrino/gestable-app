@@ -73,7 +73,7 @@ export default function Impostazioni() {
   const disponibili = useDisponibili()
   const [pref, setPref] = useState<Preferenze | null>(null)
   const [uscita, setUscita] = useState(false)
-  // Notifiche dei messaggi: solo iPhone e solo se il server ha il modulo GestABLE.
+  // Notifiche dei messaggi: solo se il server ha il modulo GestABLE.
   const [notifiche, setNotifiche] = useState<Permesso | 'senza-modulo' | null>(null)
 
   const leggiNotifiche = useCallback(async () => {
