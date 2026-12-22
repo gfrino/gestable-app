@@ -14,7 +14,7 @@ import {
   FlatList,
   Image,
   KeyboardAvoidingView,
-  Modal,
+  Linking,
   Platform,
   Pressable,
   StyleSheet,
@@ -27,9 +27,15 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { WebView } from 'react-native-webview'
 import { File, Paths } from 'expo-file-system'
 import { Foglio } from '../../ui/Foglio'
+import { FotoZoom } from '../../ui/FotoZoom'
+import { BarraRegistrazione, type Registrazione } from '../../ui/vocale/BarraRegistrazione'
+import { BollaVocale, type Ascolto } from '../../ui/vocale/BollaVocale'
+import { MotoreVocale, type Motore } from '../../ui/vocale/MotoreVocale'
+import type { ComandoMotore, EventoMotore } from '../../ui/vocale/pagina'
 import { loc, t } from '../../i18n'
 import {
   altroNellaChat,
+  caricaVocale,
   coloreAccount,
   infoWhatsapp,
   inviaChat,
@@ -58,7 +64,7 @@ import { htmlDaTesto, oraBreve, testoDaHtml } from '../../odoo/testo'
 import { useMenu } from '../../ui/MenuLaterale'
 import { Testata } from '../../ui/Testata'
 import { spazio, useColori } from '../../ui/tema'
-import { useApp } from '../../voip/Contesto'
+import { useApp, useTelefono } from '../../voip/Contesto'
 import { Caricamento } from '../../ui/Caricamento'
 
 function giorno(d: Date | null): string {
@@ -100,14 +106,27 @@ export default function Conversazione() {
   const [nonPartiti, setNonPartiti] = useState<Set<number>>(new Set())
   // Chat a due: chi chiamare (interno del collega o il suo numero).
   const [chiamata, setChiamata] = useState<{ numero: string; nome: string } | null>(null)
-  // Foto aperta a schermo intero, o file (PDF, vocale, video) aperto in un foglio.
+  // Foto aperta a schermo intero, o file (PDF, video) aperto in un foglio.
   const [foto, setFoto] = useState<AllegatoChat | null>(null)
   const [file, setFile] = useState<AllegatoChat | null>(null)
   // Un video si scarica prima sul telefono: il lettore di iOS non usa la sessione di Odoo della WebView.
   const [locale, setLocale] = useState('')
+  // Vocali: il motore (una pagina invisibile) si monta al primo ascolto o alla prima registrazione.
+  const [conMotore, setConMotore] = useState(false)
+  const motore = useRef<Motore>(null)
+  const inAttesa = useRef<ComandoMotore[]>([])
+  const [ascolto, setAscolto] = useState<Ascolto | null>(null)
+  const richiesto = useRef(0)
+  const [velocita, setVelocita] = useState(1)
+  const [reg, setReg] = useState<Registrazione | null>(null)
+  // «Invia» toccato mentre registra: parte appena la registrazione e' conclusa.
+  const daInviare = useRef(false)
+  const inChiamata = !!useTelefono().chiamata
   const lista = useRef<FlatList<MessaggioChat>>(null)
   const server = sessione?.server || ''
   const uid = sessione?.utente.uid || 0
+
+  const chiudiFoto = useCallback(() => setFoto(null), [])
 
   async function apriFile(a: AllegatoChat) {
     setLocale('')
@@ -116,7 +135,7 @@ export default function Conversazione() {
       return
     }
     try {
-      setLocale(await scaricaVideo(server, a))
+      setLocale(await scarica(server, a, `video-${a.id}.${estensioneVideo(a)}`))
     } catch (e) {
       setFile(null)
       segnalaErrore(e, 'chat: video')
@@ -259,6 +278,164 @@ export default function Conversazione() {
     }
   }
 
+  const comanda = useCallback((c: ComandoMotore) => {
+    if (motore.current) {
+      motore.current.comanda(c)
+    } else {
+      inAttesa.current.push(c)
+      setConMotore(true)
+    }
+  }, [])
+
+  const collegaMotore = useCallback((m: Motore | null) => {
+    motore.current = m
+    if (m) {
+      inAttesa.current.splice(0).forEach((c) => m.comanda(c))
+    }
+  }, [])
+
+  /** Play o pausa di un vocale: se ne sente uno alla volta. */
+  async function toccaVocale(a: AllegatoChat) {
+    if (inChiamata) {
+      Alert.alert(t('lavoro.vocale.titolo'), t('lavoro.vocale.inChiamata'))
+      return
+    }
+    if (reg) {
+      return
+    }
+    if (ascolto?.id === a.id) {
+      if (!ascolto.carica) {
+        comanda({ fai: ascolto.suona ? 'pausa' : 'suona' })
+      }
+      return
+    }
+    richiesto.current = a.id
+    comanda({ fai: 'ferma' })
+    setAscolto({ id: a.id, carica: true, suona: false, ora: 0, durata: 0 })
+    try {
+      const uri = await scarica(server, a, `vocale-${a.id}`)
+      const dati = await new File(uri).base64()
+      // Nel frattempo ne e' stato toccato un altro, o e' arrivata una chiamata.
+      if (richiesto.current === a.id) {
+        comanda({ fai: 'carica', id: a.id, dati, tipo: a.tipo, velocita })
+      }
+    } catch (e) {
+      if (richiesto.current === a.id) {
+        richiesto.current = 0
+        setAscolto(null)
+        segnalaErrore(e, 'chat: vocale')
+        Alert.alert(t('lavoro.vocale.titolo'), t('lavoro.vocale.nonApre'))
+      }
+    }
+  }
+
+  function cambiaVelocita() {
+    const nuova = velocita === 1 ? 1.5 : velocita === 1.5 ? 2 : 1
+    setVelocita(nuova)
+    comanda({ fai: 'velocita', velocita: nuova })
+  }
+
+  function registra() {
+    if (inChiamata) {
+      Alert.alert(t('lavoro.vocale.titolo'), t('lavoro.vocale.inChiamata'))
+      return
+    }
+    richiesto.current = 0
+    setAscolto(null)
+    daInviare.current = false
+    setReg({ stato: 'avvio', secondi: 0, livello: 0, dati: '' })
+    comanda({ fai: 'registra' })
+  }
+
+  function scartaVocale() {
+    daInviare.current = false
+    comanda({ fai: 'scarta' })
+    setReg(null)
+  }
+
+  async function inviaVocale(dati: string, secondi: number) {
+    setReg({ stato: 'invio', secondi, livello: 0, dati })
+    try {
+      const allegato = await caricaVocale(server, dati, !!wa?.connettore)
+      await inviaChat(server, canale, '', !!wa, [allegato])
+      setReg(null)
+      await carica()
+    } catch (e) {
+      // La registrazione resta: si puo' riprovare senza ripeterla.
+      setReg({ stato: 'ferma', secondi, livello: 0, dati })
+      segnalaErrore(new Error(dettaglio(e)), 'chat: invio vocale')
+      Alert.alert(t('lavoro.chat.nonInviato'), e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  function toccaInviaVocale() {
+    if (reg?.stato === 'registra') {
+      daInviare.current = true
+      setReg({ ...reg, stato: 'invio' })
+      comanda({ fai: 'concludi' })
+    } else if (reg?.stato === 'ferma') {
+      void inviaVocale(reg.dati, reg.secondi)
+    }
+  }
+
+  function eventoMotore(e: EventoMotore) {
+    if (e.ev === 'ascolto') {
+      if (e.id === richiesto.current) {
+        setAscolto({ id: e.id, carica: false, suona: e.suona, ora: e.ora, durata: e.durata })
+      }
+    } else if (e.ev === 'erroreAscolto') {
+      richiesto.current = 0
+      setAscolto(null)
+      segnalaErrore(new Error(e.motivo), 'chat: vocale')
+      Alert.alert(t('lavoro.vocale.titolo'), t('lavoro.vocale.nonApre'))
+    } else if (e.ev === 'registra') {
+      setReg((r) => (r && (r.stato === 'avvio' || r.stato === 'registra') ? { ...r, stato: 'registra', secondi: e.secondi, livello: e.livello } : r))
+    } else if (e.ev === 'registrato') {
+      if (daInviare.current) {
+        daInviare.current = false
+        void inviaVocale(e.dati, e.secondi)
+      } else {
+        setReg((r) => (r ? { stato: 'ferma', secondi: e.secondi, livello: 0, dati: e.dati } : r))
+      }
+    } else if (e.ev === 'riavviato') {
+      richiesto.current = 0
+      setAscolto(null)
+      setReg((r) => (r?.dati ? r : null))
+    } else if (e.ev === 'erroreRegistrazione') {
+      daInviare.current = false
+      setReg(null)
+      if (e.nome === 'NotAllowedError') {
+        Alert.alert(t('lavoro.vocale.titolo'), t('lavoro.vocale.permesso'), [
+          { text: t('comune.annulla'), style: 'cancel' },
+          { text: t('lavoro.vocale.impostazioni'), onPress: () => void Linking.openSettings() },
+        ])
+      } else {
+        segnalaErrore(new Error(`${e.nome} ${e.motivo}`), 'chat: registrazione')
+        Alert.alert(t('lavoro.vocale.titolo'), t('lavoro.vocale.nonRegistra'))
+      }
+    }
+  }
+
+  // Arriva una chiamata: il microfono e l'audio servono a lei. Quello che si
+  // stava registrando si conclude e resta da inviare.
+  useEffect(() => {
+    if (inChiamata && motore.current) {
+      richiesto.current = 0
+      motore.current.comanda({ fai: 'ferma' })
+      motore.current.comanda({ fai: 'concludi' })
+    }
+  }, [inChiamata])
+
+  // App in secondo piano: il telefono toglie il microfono, quindi la registrazione si conclude.
+  useEffect(() => {
+    const stato = AppState.addEventListener('change', (adesso) => {
+      if (adesso === 'background') {
+        motore.current?.comanda({ fai: 'concludi' })
+      }
+    })
+    return () => stato.remove()
+  }, [])
+
   const dati = messaggi ? [...messaggi].reverse() : []
 
   return (
@@ -353,6 +530,16 @@ export default function Conversazione() {
                               resizeMode="cover"
                             />
                           </Pressable>
+                        ) : a.tipo.startsWith('audio/') ? (
+                          <BollaVocale
+                            key={a.id}
+                            ascolto={ascolto?.id === a.id && !inChiamata ? ascolto : null}
+                            velocita={velocita}
+                            mio={item.mio}
+                            tocca={() => void toccaVocale(a)}
+                            vai={(secondi) => comanda({ fai: 'vai', a: secondi })}
+                            cambiaVelocita={cambiaVelocita}
+                          />
                         ) : (
                           <Pressable
                             key={a.id}
@@ -403,6 +590,8 @@ export default function Conversazione() {
             <Ionicons name="time-outline" size={18} color={c.testo2} />
             <Text style={[s.chiusaTesto, { color: c.testo2 }]}>{t('lavoro.whatsapp.chiusa')}</Text>
           </View>
+        ) : reg ? (
+          <BarraRegistrazione reg={reg} colore={wa ? VERDE_WHATSAPP : c.primario} scarta={scartaVocale} invia={toccaInviaVocale} />
         ) : (
         <View style={[s.scrivi, { borderTopColor: c.bordo }]}>
           <TextInput
@@ -414,33 +603,25 @@ export default function Conversazione() {
             multiline
             accessibilityLabel={t('lavoro.chat.messaggio')}
           />
+          {/* Campo vuoto: microfono, come in WhatsApp. */}
           <Pressable
-            onPress={invia}
-            disabled={!testo.trim() || invio}
-            style={({ pressed }) => [
-              s.invia,
-              { backgroundColor: testo.trim() ? (wa ? VERDE_WHATSAPP : c.primario) : c.superficie2, opacity: pressed ? 0.8 : 1 },
-            ]}
+            onPress={testo.trim() ? invia : registra}
+            disabled={invio}
+            style={({ pressed }) => [s.invia, { backgroundColor: wa ? VERDE_WHATSAPP : c.primario, opacity: pressed ? 0.8 : 1 }]}
             accessibilityRole="button"
-            accessibilityLabel={t('lavoro.chat.invia')}
+            accessibilityLabel={testo.trim() ? t('lavoro.chat.invia') : t('lavoro.vocale.registra')}
           >
             {invio ? (
               <ActivityIndicator size="small" color={c.primarioTesto} />
             ) : (
-              <Ionicons name="arrow-up" size={22} color={testo.trim() ? (wa ? '#FFFFFF' : c.primarioTesto) : c.testo3} />
+              <Ionicons name={testo.trim() ? 'arrow-up' : 'mic'} size={22} color={wa ? '#FFFFFF' : c.primarioTesto} />
             )}
           </Pressable>
         </View>
         )}
       </KeyboardAvoidingView>
-      <Modal visible={foto !== null} animationType="fade" onRequestClose={() => setFoto(null)} supportedOrientations={['portrait', 'landscape']}>
-        <Pressable style={s.schermoNero} onPress={() => setFoto(null)} accessibilityLabel={t('comune.chiudi')}>
-          {foto ? <Image source={{ uri: urlImmagineAllegato(server, foto.id, 1600) }} style={StyleSheet.absoluteFill} resizeMode="contain" /> : null}
-          <View style={s.chiudiFoto}>
-            <Ionicons name="close" size={26} color="#fff" />
-          </View>
-        </Pressable>
-      </Modal>
+      {conMotore ? <MotoreVocale ref={collegaMotore} server={server} evento={eventoMotore} /> : null}
+      <FotoZoom uri={foto ? urlImmagineAllegato(server, foto.id, 2400) : ''} chiudi={chiudiFoto} />
       <Foglio aperto={file !== null} titolo={file?.nome || t('lavoro.chat.file')} chiudi={() => setFile(null)} fatto={t('comune.chiudi')}>
         {file && file.tipo.startsWith('video/') ? (
           locale ? (
@@ -484,15 +665,15 @@ function estensioneVideo(a: AllegatoChat): string {
   return 'mp4'
 }
 
-/** Scarica il video con la sessione di Odoo e lo tiene in cache: torna l'indirizzo locale. */
-async function scaricaVideo(server: string, a: AllegatoChat): Promise<string> {
-  const f = new File(Paths.cache, `video-${a.id}.${estensioneVideo(a)}`)
+/** Scarica un video o un vocale con la sessione di Odoo e lo tiene in cache: torna l'indirizzo locale. */
+async function scarica(server: string, a: AllegatoChat, nome: string): Promise<string> {
+  const f = new File(Paths.cache, nome)
   if (f.exists && (f.size || 0) > 0) {
     return f.uri
   }
   const r = await fetch(urlFileAllegato(server, a.id), { credentials: 'include' })
   if (!r.ok || (r.headers.get('content-type') || '').includes('text/html')) {
-    throw new Error(`video ${a.id}: HTTP ${r.status} ${r.headers.get('content-type') || ''}`)
+    throw new Error(`${nome}: HTTP ${r.status} ${r.headers.get('content-type') || ''}`)
   }
   const dati = new Uint8Array(await r.arrayBuffer())
   if (f.exists) {
@@ -505,7 +686,6 @@ async function scaricaVideo(server: string, a: AllegatoChat): Promise<string> {
 
 /** Icona di un file allegato secondo il tipo. */
 function iconaFile(tipo: string): keyof typeof Ionicons.glyphMap {
-  if (tipo.startsWith('audio/')) return 'mic'
   if (tipo.startsWith('video/')) return 'videocam'
   if (tipo === 'application/pdf') return 'document-text'
   return 'document-attach'
@@ -567,8 +747,6 @@ const s = StyleSheet.create({
   foto: { width: 230, height: 230, borderRadius: 14 },
   file: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4, paddingHorizontal: 10, paddingVertical: 9, borderRadius: 12, maxWidth: 240 },
   fileNome: { fontSize: 14, fontWeight: '600', flexShrink: 1 },
-  schermoNero: { flex: 1, backgroundColor: '#000' },
-  chiudiFoto: { position: 'absolute', top: 54, right: 18, width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.18)', alignItems: 'center', justifyContent: 'center' },
   piede: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-end', gap: 4, marginTop: 2, minHeight: 21 },
   ora: { fontSize: 12, opacity: 0.8 },
   spunte: { marginRight: -3, marginVertical: -2 },

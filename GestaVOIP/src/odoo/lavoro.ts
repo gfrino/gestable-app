@@ -6,7 +6,7 @@
  */
 
 import { t } from '../i18n'
-import { callKw, ErroreOdoo, rpc } from './client'
+import { callKw, ErroreOdoo, rpc, TIMEOUT_FILE_MS } from './client'
 import { dataOdoo } from './testo'
 
 type Id = number
@@ -331,12 +331,41 @@ export async function messaggiChat(server: string, uid: number, canale: Id, limi
  * come fa il compositore di Odoo: con «comment» resterebbe in Odoo senza
  * arrivare al telefono di chi lo deve leggere.
  */
-export async function inviaChat(server: string, canale: Id, html: string, whatsapp = false): Promise<void> {
+export async function inviaChat(server: string, canale: Id, html: string, whatsapp = false, allegati: Id[] = []): Promise<void> {
   await rpc(server, '/mail/message/post', {
     thread_model: 'discuss.channel',
     thread_id: canale,
-    post_data: { body: html, message_type: whatsapp ? 'whatsapp_message' : 'comment', subtype_xmlid: 'mail.mt_comment' },
-  })
+    post_data: {
+      body: html,
+      message_type: whatsapp ? 'whatsapp_message' : 'comment',
+      subtype_xmlid: 'mail.mt_comment',
+      ...(allegati.length ? { attachment_ids: allegati } : {}),
+    },
+  }, allegati.length ? TIMEOUT_FILE_MS : undefined)
+}
+
+/**
+ * Carica un vocale registrato (OGG/Opus in base64) e torna l'allegato, da
+ * mandare con inviaChat. «mail.compose.message» e' il modello degli allegati in
+ * attesa: all'invio Odoo li sposta sulla conversazione.
+ *
+ * Il connettore aperto passa il tipo a WhatsApp cosi' com'e', e senza
+ * «codecs=opus» l'iPhone di chi riceve non lo suona; WhatsApp di Odoo
+ * Enterprise accetta invece solo «audio/ogg».
+ */
+export async function caricaVocale(server: string, dati: string, codec: boolean): Promise<Id> {
+  const campi = await callKw<Record<string, unknown>>(server, 'ir.attachment', 'fields_get', [], { attributes: ['type'] })
+  const d = new Date()
+  const due = (n: number) => String(n).padStart(2, '0')
+  return callKw<Id>(server, 'ir.attachment', 'create', [
+    {
+      name: `vocale-${d.getFullYear()}${due(d.getMonth() + 1)}${due(d.getDate())}-${due(d.getHours())}${due(d.getMinutes())}${due(d.getSeconds())}.ogg`,
+      ['datas' in campi ? 'datas' : 'raw']: dati,
+      mimetype: codec ? 'audio/ogg; codecs=opus' : 'audio/ogg',
+      res_model: 'mail.compose.message',
+      res_id: 0,
+    },
+  ], {}, TIMEOUT_FILE_MS)
 }
 
 // ---------------------------------------------------------------------------
@@ -355,6 +384,8 @@ export type InfoWhatsapp = {
   chiusa: boolean
   /** Il numero WhatsApp di Odoo da cui passa la chat, se in Odoo ce n'e' piu' di uno. */
   account: string
+  /** Passa dal connettore aperto (open_whatsapp_connector), non da WhatsApp di Odoo Enterprise. */
+  connettore: boolean
 }
 
 /** Che conversazione e': null se non e' WhatsApp. */
@@ -379,6 +410,7 @@ export async function infoWhatsapp(server: string, canale: Id): Promise<InfoWhat
   const account = quanti > 1 && a[0]?.owa_account_id ? a[0].owa_account_id[1] : ''
   return {
     account,
+    connettore: !!a[0]?.owa_account_id,
     gruppo,
     numero: !gruppo && w?.whatsapp_number ? `+${String(w.whatsapp_number).replace(/^\+/, '')}` : '',
     partnerId: !gruppo && w?.whatsapp_partner_id ? w.whatsapp_partner_id[0] : null,
