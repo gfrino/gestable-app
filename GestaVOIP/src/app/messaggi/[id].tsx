@@ -5,7 +5,7 @@
  */
 
 import Ionicons from '@expo/vector-icons/Ionicons'
-import { useFocusEffect, useLocalSearchParams } from 'expo-router'
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ActivityIndicator,
@@ -26,6 +26,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { WebView } from 'react-native-webview'
 import { File, Paths } from 'expo-file-system'
+import { apriRecord } from '../../ui/apriRecord'
 import { Foglio } from '../../ui/Foglio'
 import { FotoZoom } from '../../ui/FotoZoom'
 import { BarraRegistrazione, type Registrazione } from '../../ui/vocale/BarraRegistrazione'
@@ -85,6 +86,7 @@ function giorno(d: Date | null): string {
 
 export default function Conversazione() {
   const c = useColori()
+  const router = useRouter()
   const { id, nome, tipo } = useLocalSearchParams<{ id: string; nome?: string; tipo?: string }>()
   const canale = Number(id)
   const { sessione } = useApp()
@@ -106,6 +108,8 @@ export default function Conversazione() {
   const [nonPartiti, setNonPartiti] = useState<Set<number>>(new Set())
   // Chat a due: chi chiamare (interno del collega o il suo numero).
   const [chiamata, setChiamata] = useState<{ numero: string; nome: string } | null>(null)
+  // Chat a due: il contatto di Odoo dall'altra parte.
+  const [contatto, setContatto] = useState<number | null>(null)
   // Foto aperta a schermo intero, o file (PDF, video) aperto in un foglio.
   const [foto, setFoto] = useState<AllegatoChat | null>(null)
   const [file, setFile] = useState<AllegatoChat | null>(null)
@@ -192,6 +196,7 @@ export default function Conversazione() {
           return
         }
         setWa(info)
+        setContatto(info.partnerId)
         if (info.numero) {
           setChiamata({ numero: info.numero, nome: nomeWhatsapp(nome || '') })
         }
@@ -209,9 +214,10 @@ export default function Conversazione() {
     let valido = true
     void (async () => {
       const partner = await altroNellaChat(server, uid, canale).catch(() => null)
-      if (!partner) {
+      if (!partner || !valido) {
         return
       }
+      setContatto(partner)
       const { utente, numero } = await numeroDelPartner(server, partner)
       // Un collega con il telefono dell'ufficio si chiama sul suo interno.
       let interno = ''
@@ -451,18 +457,34 @@ export default function Conversazione() {
               : `# ${nome || t('lavoro.chat.canale')}`
         }
         sottotitolo={wa ? [t('lavoro.whatsapp.app'), wa.numero].filter(Boolean).join(' · ') : undefined}
+        // Mentre si registra un vocale non si lascia la chat.
+        tocca={contatto && !reg ? { fai: () => apriRecord(router, 'res.partner', contatto), etichetta: t('lavoro.chat.apriContatto') } : undefined}
         destra={
-          chiamata ? (
-            <Pressable
-              onPress={() => chiamaNumero(sessione, chiamata.numero, chiamata.nome)}
-              hitSlop={10}
-              style={({ pressed }) => [s.chiama, { backgroundColor: c.verdeTenue, opacity: pressed ? 0.7 : 1 }]}
-              accessibilityRole="button"
-              accessibilityLabel={t('schede.chiamaNome', { nome: chiamata.nome })}
-            >
-              <Ionicons name="call" size={20} color={c.verde} />
-            </Pressable>
-          ) : undefined
+          <View style={s.azioni}>
+            {contatto ? (
+              <Pressable
+                onPress={() => apriRecord(router, 'res.partner', contatto)}
+                disabled={!!reg}
+                hitSlop={6}
+                style={({ pressed }) => [s.chiama, { backgroundColor: c.primarioTenue, opacity: pressed || reg ? 0.6 : 1 }]}
+                accessibilityRole="button"
+                accessibilityLabel={t('lavoro.chat.apriContatto')}
+              >
+                <Ionicons name="person" size={19} color={c.primario} />
+              </Pressable>
+            ) : null}
+            {chiamata ? (
+              <Pressable
+                onPress={() => chiamaNumero(sessione, chiamata.numero, chiamata.nome)}
+                hitSlop={10}
+                style={({ pressed }) => [s.chiama, { backgroundColor: c.verdeTenue, opacity: pressed ? 0.7 : 1 }]}
+                accessibilityRole="button"
+                accessibilityLabel={t('schede.chiamaNome', { nome: chiamata.nome })}
+              >
+                <Ionicons name="call" size={20} color={c.verde} />
+              </Pressable>
+            ) : null}
+          </View>
         }
       />
       {wa?.account ? (
@@ -503,7 +525,12 @@ export default function Conversazione() {
                       ]}
                     >
                       {!item.mio && !stessoAutore && tipo !== 'chat' && !(wa && !wa.gruppo) ? (
-                        <Text style={[s.autore, { color: c.primario }]} numberOfLines={1}>
+                        <Text
+                          style={[s.autore, { color: c.primario }]}
+                          numberOfLines={1}
+                          // In un gruppo il contatto e' quello di chi scrive.
+                          onPress={item.autoreId && !reg ? () => apriRecord(router, 'res.partner', item.autoreId as number) : undefined}
+                        >
                           {item.autore}
                         </Text>
                       ) : null}
@@ -750,6 +777,7 @@ const s = StyleSheet.create({
   piede: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-end', gap: 4, marginTop: 2, minHeight: 21 },
   ora: { fontSize: 12, opacity: 0.8 },
   spunte: { marginRight: -3, marginVertical: -2 },
+  azioni: { flexDirection: 'row', alignItems: 'center', gap: spazio.s },
   chiama: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   senzaRete: { flexDirection: 'row', alignItems: 'center', alignSelf: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, marginBottom: spazio.s },
   senzaReteTesto: { fontSize: 13, fontWeight: '600' },
