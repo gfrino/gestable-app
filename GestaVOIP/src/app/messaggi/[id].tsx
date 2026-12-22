@@ -35,9 +35,11 @@ import { MotoreVocale, type Motore } from '../../ui/vocale/MotoreVocale'
 import type { ComandoMotore, EventoMotore } from '../../ui/vocale/pagina'
 import { loc, t } from '../../i18n'
 import {
+  allargaFinestra,
   altroNellaChat,
   caricaVocale,
   coloreAccount,
+  finestraIntorno,
   infoWhatsapp,
   inviaChat,
   letture,
@@ -46,6 +48,7 @@ import {
   numeroDelPartner,
   segnaLetta,
   statoWhatsapp,
+  type Finestra,
   type InfoWhatsapp,
   type Letture,
   type AllegatoChat,
@@ -87,13 +90,23 @@ function giorno(d: Date | null): string {
 export default function Conversazione() {
   const c = useColori()
   const router = useRouter()
-  const { id, nome, tipo } = useLocalSearchParams<{ id: string; nome?: string; tipo?: string }>()
+  // `messaggio`: dalla ricerca, la chat si apre su quel messaggio.
+  const { id, nome, tipo, messaggio } = useLocalSearchParams<{ id: string; nome?: string; tipo?: string; messaggio?: string }>()
   const canale = Number(id)
+  const cercato = Number(messaggio) || 0
   const { sessione } = useApp()
   const { aggiorna } = useMenu()
   const [messaggi, setMessaggi] = useState<MessaggioChat[] | null>(null)
   const [testo, setTesto] = useState('')
   const [invio, setInvio] = useState(false)
+  // Il pezzo di chat mostrato quando il messaggio cercato non e' tra gli
+  // ultimi; null: gli ultimi messaggi; undefined: ancora da stabilire.
+  const [finestra, setFinestra] = useState<Finestra | null | undefined>(cercato ? undefined : null)
+  const finestraOra = useRef(finestra)
+  const allargando = useRef(false)
+  const [allarga, setAllarga] = useState(false)
+  const centrato = useRef(false)
+  const [evidenza, setEvidenza] = useState(cercato)
   const ultimoLetto = useRef(0)
   // Dopo il primo caricamento un aggiornamento fallito non apre avvisi: si
   // riprova da soli e, se manca la rete per piu' giri, lo dice una riga sopra il campo.
@@ -148,11 +161,11 @@ export default function Conversazione() {
   }
 
   const carica = useCallback(async () => {
-    if (!server || !canale) {
+    if (!server || !canale || finestra === undefined) {
       return
     }
     try {
-      const m = await messaggiChat(server, uid, canale)
+      const m = await messaggiChat(server, uid, canale, finestra)
       let l: Letture | null = null
       if (wa) {
         const st = await statoWhatsapp(server, m.filter((x) => x.mio).map((x) => x.id))
@@ -160,6 +173,10 @@ export default function Conversazione() {
         setNonPartiti(st.errori)
       } else if (conSpunte) {
         l = await letture(server, uid, canale).catch(() => null)
+      }
+      // Nel frattempo si e' passati a un altro pezzo di chat: questa risposta e' vecchia.
+      if (finestraOra.current !== finestra) {
+        return
       }
       setMessaggi(m)
       caricato.current = true
@@ -169,7 +186,8 @@ export default function Conversazione() {
         setLetto(l)
       }
       const ultimo = m[m.length - 1]?.id || 0
-      if (ultimo && ultimo !== ultimoLetto.current) {
+      // In mezzo alla chat non si segna letto niente: i messaggi dopo non si sono visti.
+      if (ultimo && ultimo !== ultimoLetto.current && !finestra?.a) {
         ultimoLetto.current = ultimo
         segnaLetta(server, canale, ultimo)
           .then(aggiorna)
@@ -183,7 +201,65 @@ export default function Conversazione() {
         setSenzaRete(true)
       }
     }
-  }, [server, uid, canale, aggiorna, conSpunte, wa])
+  }, [server, uid, canale, aggiorna, conSpunte, wa, finestra])
+
+  const mostra = useCallback((f: Finestra | null) => {
+    finestraOra.current = f
+    setFinestra(f)
+  }, [])
+
+  // Dalla ricerca: il pezzo di chat attorno al messaggio trovato.
+  useEffect(() => {
+    if (!cercato || !server || !canale) {
+      return
+    }
+    let valido = true
+    finestraIntorno(server, canale, cercato)
+      .catch(() => null)
+      .then((f) => {
+        if (valido) {
+          mostra(f)
+        }
+      })
+    return () => {
+      valido = false
+    }
+  }, [cercato, server, canale, mostra])
+
+  /** Altri messaggi, prima o dopo il pezzo mostrato. */
+  async function altri(verso: 'prima' | 'dopo') {
+    if (!finestra || allargando.current) {
+      return
+    }
+    allargando.current = true
+    setAllarga(true)
+    try {
+      const f = await allargaFinestra(server, canale, finestra, verso)
+      if (finestraOra.current === finestra && (f.da !== finestra.da || f.a !== finestra.a)) {
+        mostra(f)
+      }
+    } catch {
+      // Senza rete si riprova scorrendo o toccando di nuovo.
+    } finally {
+      allargando.current = false
+      setAllarga(false)
+    }
+  }
+
+  /** Torna agli ultimi messaggi, da dove si legge e si scrive. */
+  function agliUltimi() {
+    mostra(null)
+    lista.current?.scrollToOffset({ offset: 0, animated: false })
+  }
+
+  /** Dopo un invio: il messaggio nuovo e' in fondo. */
+  async function dopoInvio() {
+    if (finestra) {
+      agliUltimi()
+    } else {
+      await carica()
+    }
+  }
 
   useEffect(() => {
     if (!server || !canale) {
@@ -275,7 +351,7 @@ export default function Conversazione() {
     try {
       await inviaChat(server, canale, htmlDaTesto(pulito), !!wa)
       setTesto('')
-      await carica()
+      await dopoInvio()
     } catch (e) {
       segnalaErrore(new Error(dettaglio(e)), 'chat: invio')
       Alert.alert(t('lavoro.chat.nonInviato'), e instanceof Error ? e.message : String(e))
@@ -365,7 +441,7 @@ export default function Conversazione() {
       const allegato = await caricaVocale(server, dati, !!wa?.connettore)
       await inviaChat(server, canale, '', !!wa, [allegato])
       setReg(null)
-      await carica()
+      await dopoInvio()
     } catch (e) {
       // La registrazione resta: si puo' riprovare senza ripeterla.
       setReg({ stato: 'ferma', secondi, livello: 0, dati })
@@ -443,6 +519,17 @@ export default function Conversazione() {
   }, [])
 
   const dati = messaggi ? [...messaggi].reverse() : []
+  const posto = cercato ? dati.findIndex((m) => m.id === cercato) : -1
+
+  // Il messaggio cercato al centro, evidenziato per qualche secondo.
+  function centra() {
+    if (posto < 0 || centrato.current) {
+      return
+    }
+    centrato.current = true
+    lista.current?.scrollToIndex({ index: posto, viewPosition: 0.5, animated: false })
+    setTimeout(() => setEvidenza(0), 4_000)
+  }
 
   return (
     <SafeAreaView style={[s.pagina, { backgroundColor: scuro ? '#232846' : '#EEF2F8' }]} edges={['top', 'bottom', 'left', 'right']}>
@@ -500,6 +587,29 @@ export default function Conversazione() {
             ref={lista}
             data={dati}
             inverted
+            // Dalla ricerca: fino al messaggio trovato si disegna tutto subito, per poterci arrivare.
+            initialNumToRender={posto >= 0 ? posto + 12 : 10}
+            onContentSizeChange={centra}
+            onScrollToIndexFailed={({ index, averageItemLength }) => {
+              lista.current?.scrollToOffset({ offset: averageItemLength * index, animated: false })
+              setTimeout(() => lista.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false }), 150)
+            }}
+            onEndReached={finestra ? () => void altri('prima') : undefined}
+            onEndReachedThreshold={0.4}
+            maintainVisibleContentPosition={finestra ? { minIndexForVisible: 0 } : undefined}
+            // Lista rovesciata: l'intestazione e' in fondo, sotto l'ultimo messaggio mostrato.
+            ListHeaderComponent={
+              finestra?.a ? (
+                <Pressable
+                  onPress={() => void altri('dopo')}
+                  disabled={allarga}
+                  style={({ pressed }) => [s.successivi, { backgroundColor: c.superficie, opacity: pressed || allarga ? 0.6 : 1 }]}
+                  accessibilityRole="button"
+                >
+                  <Text style={[s.successiviTesto, { color: c.primario }]}>{t('lavoro.chat.successivi')}</Text>
+                </Pressable>
+              ) : null
+            }
             keyExtractor={(m) => String(m.id)}
             contentContainerStyle={s.contenuto}
             keyboardShouldPersistTaps="handled"
@@ -522,6 +632,7 @@ export default function Conversazione() {
                         item.mio
                           ? { backgroundColor: c.primario, borderBottomRightRadius: 6 }
                           : { backgroundColor: c.superficie, borderBottomLeftRadius: 6, borderColor: c.bordo, borderWidth: StyleSheet.hairlineWidth },
+                        item.id === evidenza && { outlineColor: c.ambra, outlineWidth: 3, outlineStyle: 'solid' },
                       ]}
                     >
                       {!item.mio && !stessoAutore && tipo !== 'chat' && !(wa && !wa.gruppo) ? (
@@ -604,6 +715,16 @@ export default function Conversazione() {
           />
         )}
 
+        {finestra?.a ? (
+          <Pressable
+            onPress={agliUltimi}
+            style={({ pressed }) => [s.ultimi, { backgroundColor: c.primario, opacity: pressed ? 0.8 : 1 }]}
+            accessibilityRole="button"
+          >
+            <Ionicons name="arrow-down" size={16} color={c.primarioTesto} />
+            <Text style={[s.successiviTesto, { color: c.primarioTesto }]}>{t('lavoro.chat.ultimi')}</Text>
+          </Pressable>
+        ) : null}
         {senzaRete ? (
           <View style={[s.senzaRete, { backgroundColor: c.superficie, borderColor: c.bordo }]} accessibilityLiveRegion="polite">
             <Ionicons name="cloud-offline-outline" size={16} color={c.testo2} />
@@ -779,6 +900,9 @@ const s = StyleSheet.create({
   spunte: { marginRight: -3, marginVertical: -2 },
   azioni: { flexDirection: 'row', alignItems: 'center', gap: spazio.s },
   chiama: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  successivi: { alignSelf: 'center', paddingHorizontal: 14, paddingVertical: 9, borderRadius: 16, marginTop: spazio.m },
+  successiviTesto: { fontSize: 14, fontWeight: '700' },
+  ultimi: { flexDirection: 'row', alignItems: 'center', alignSelf: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 18, marginVertical: spazio.s },
   senzaRete: { flexDirection: 'row', alignItems: 'center', alignSelf: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, marginBottom: spazio.s },
   senzaReteTesto: { fontSize: 13, fontWeight: '600' },
   scrivi: { flexDirection: 'row', alignItems: 'flex-end', gap: spazio.s, padding: spazio.s, borderTopWidth: StyleSheet.hairlineWidth },

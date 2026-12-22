@@ -18,6 +18,13 @@ export const it = {
   'lavoro.attivita.tuttoFatto': 'Tutto fatto',
   'lavoro.messaggi.tu': 'Tu',
   'lavoro.messaggi.nessunaNotifica': 'Nessuna notifica da leggere.',
+  'lavoro.cerca.chat': 'Cerca nomi, numeri o messaggi',
+  'lavoro.cerca.notifiche': 'Cerca nelle notifiche',
+  'lavoro.cerca.svuota': 'Svuota la ricerca',
+  'lavoro.cerca.sezioneChat': 'Chat',
+  'lavoro.cerca.sezioneMessaggi': 'Messaggi',
+  'lavoro.cerca.niente': 'Nessuna chat e nessun messaggio con «{testo}».',
+  'lavoro.cerca.nienteNotifiche': 'Nessuna notifica da leggere con «{testo}».',
 
   // Una chat
   'lavoro.chat.chat': 'Chat',
@@ -51,6 +58,8 @@ export const it = {
   'lavoro.chat.ricevuto': 'Ricevuto',
   'lavoro.chat.letto': 'Letto',
   'lavoro.chat.senzaRete': 'Connessione assente, riprovo da solo…',
+  'lavoro.chat.successivi': 'Mostra i messaggi successivi',
+  'lavoro.chat.ultimi': 'Vai agli ultimi messaggi',
 
   // WhatsApp (open_whatsapp_connector o WhatsApp di Odoo Enterprise)
   'lavoro.messaggi.tutte': 'Tutte',
@@ -109,6 +118,13 @@ export const en: Record<keyof typeof it, string> = {
   'lavoro.attivita.tuttoFatto': 'All done',
   'lavoro.messaggi.tu': 'You',
   'lavoro.messaggi.nessunaNotifica': 'No unread notifications.',
+  'lavoro.cerca.chat': 'Search names, numbers or messages',
+  'lavoro.cerca.notifiche': 'Search the inbox',
+  'lavoro.cerca.svuota': 'Clear search',
+  'lavoro.cerca.sezioneChat': 'Chats',
+  'lavoro.cerca.sezioneMessaggi': 'Messages',
+  'lavoro.cerca.niente': 'No chats or messages with “{testo}”.',
+  'lavoro.cerca.nienteNotifiche': 'No unread notifications with “{testo}”.',
 
   'lavoro.chat.chat': 'Chat',
   'lavoro.chat.canale': 'Channel',
@@ -141,6 +157,8 @@ export const en: Record<keyof typeof it, string> = {
   'lavoro.chat.ricevuto': 'Delivered',
   'lavoro.chat.letto': 'Read',
   'lavoro.chat.senzaRete': 'No connection, retrying…',
+  'lavoro.chat.successivi': 'Show later messages',
+  'lavoro.chat.ultimi': 'Go to the latest messages',
 
   'lavoro.messaggi.tutte': 'All',
   'lavoro.whatsapp.app': 'WhatsApp',

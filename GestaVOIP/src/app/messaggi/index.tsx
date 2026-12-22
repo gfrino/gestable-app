@@ -2,15 +2,15 @@
  * Messaggi: le chat e i canali di Discuss, e le notifiche (la posta in arrivo
  * di Odoo: menzioni e messaggi sui record che segui). Una notifica si apre
  * toccandola o si segna come letta scorrendola a sinistra, senza aprirla.
+ * Il campo in alto cerca nella vista aperta: chat e messaggi, o notifiche.
  */
 
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { t } from '../../i18n'
 import {
-  coloreAccount,
   conversazioni,
   postaInArrivo,
   quanteNotifiche,
@@ -19,7 +19,8 @@ import {
   type Conversazione,
   type Notifica,
 } from '../../odoo/lavoro'
-import { quandoBreve, testoDaHtml } from '../../odoo/testo'
+import { contieneParole, paroleCercate, quandoBreve, testoDaHtml } from '../../odoo/testo'
+import { cercaNotifiche, type FiltroChat } from '../../odoo/cercaMessaggi'
 import { Avatar } from '../../ui/Avatar'
 import { apriRecord } from '../../ui/apriRecord'
 import { useMenu } from '../../ui/MenuLaterale'
@@ -30,12 +31,14 @@ import { raggio, spazio, useColori } from '../../ui/tema'
 import { useApp } from '../../voip/Contesto'
 import { leggi, scrivi } from '../../odoo/archivio'
 import { Caricamento } from '../../ui/Caricamento'
-import { ConBadgeWhatsapp, PillolaAccount, VERDE_WHATSAPP } from '../../ui/BadgeWhatsapp'
+import { VERDE_WHATSAPP } from '../../ui/BadgeWhatsapp'
+import { CampoCerca } from '../../ui/messaggi/CampoCerca'
+import { RigaChat } from '../../ui/messaggi/RigaChat'
+import { RisultatiChat } from '../../ui/messaggi/RisultatiChat'
 import { APP, menuSalvato } from '../../odoo/capacita'
 import Ionicons from '@expo/vector-icons/Ionicons'
 
 type Vista = 'chat' | 'notifiche'
-type FiltroChat = 'tutte' | 'odoo' | 'whatsapp'
 
 export default function Messaggi() {
   const c = useColori()
@@ -63,6 +66,16 @@ export default function Messaggi() {
   const [totaleNotifiche, setTotaleNotifiche] = useState(copia?.totale || 0)
   const [errore, setErrore] = useState('')
   const [ricarica, setRicarica] = useState(false)
+  // La ricerca parte quando si smette di scrivere, da due lettere in su.
+  const [scritto, setScritto] = useState('')
+  const [cercato, setCercato] = useState('')
+  useEffect(() => {
+    const x = setTimeout(() => setCercato(scritto.trim()), scritto ? 350 : 0)
+    return () => clearTimeout(x)
+  }, [scritto])
+  const cerca = scritto.trim() && paroleCercate(cercato).join('').length >= 2 ? cercato : ''
+  // Le notifiche trovate in Odoo oltre a quelle gia' in lista (che sono solo le ultime).
+  const [trovate, setTrovate] = useState<{ testo: string; righe: Notifica[] } | null>(null)
   // Mentre si scorre una notifica a sinistra la lista non scorre in verticale.
   const [scorrendo, setScorrendo] = useState(false)
   const server = sessione?.server || ''
@@ -93,6 +106,20 @@ export default function Messaggi() {
     }, [carica]),
   )
 
+  useEffect(() => {
+    if (vista !== 'notifiche' || !cerca || !server) {
+      return
+    }
+    let vivo = true
+    cercaNotifiche(server, cerca)
+      .then((righe) => vivo && setTrovate({ testo: cerca, righe }))
+      // Senza rete restano quelle trovate nella lista del telefono.
+      .catch(() => vivo && setTrovate({ testo: cerca, righe: [] }))
+    return () => {
+      vivo = false
+    }
+  }, [vista, cerca, server])
+
   async function tiraGiu() {
     setRicarica(true)
     await carica()
@@ -101,6 +128,7 @@ export default function Messaggi() {
 
   function letta(n: Notifica) {
     setNotifiche((l) => (l ? l.filter((x) => x.id !== n.id) : l))
+    setTrovate((l) => (l ? { ...l, righe: l.righe.filter((x) => x.id !== n.id) } : l))
     setTotaleNotifiche((x) => Math.max(0, x - 1))
     segnaNotificheLette(server, [n.id])
       .then(aggiorna)
@@ -130,6 +158,14 @@ export default function Messaggi() {
   const nonLettiOdoo = (chat || []).filter((x) => !x.whatsapp && x.nonLetti > 0 && x.conta !== false).length
   const chatVisibili =
     chat && conWhatsapp && filtroChat !== 'tutte' ? chat.filter((x) => (filtroChat === 'whatsapp') === !!x.whatsapp) : chat
+  const inLista = notifiche || []
+  const diOdoo = trovate?.testo === cerca ? trovate.righe : null
+  const notificheVisibili = cerca
+    ? [
+        ...inLista.filter((n) => contieneParole(`${n.titolo} ${n.autore} ${testoDaHtml(n.testo)}`, paroleCercate(cerca))),
+        ...(diOdoo || []).filter((n) => !inLista.some((x) => x.id === n.id)),
+      ].sort((a, b) => b.id - a.id)
+    : notifiche
   // Il + per scrivere a qualcuno su WhatsApp: con il modulo in Odoo o se ci sono gia' chat WhatsApp.
   const puoWhatsapp = conWhatsapp || !!menuSalvato(server, uid)?.has(APP.whatsapp)
 
@@ -148,7 +184,7 @@ export default function Messaggi() {
             >
               <Ionicons name="add" size={24} color="#FFFFFF" />
             </Pressable>
-          ) : vista === 'notifiche' && notifiche?.length ? (
+          ) : vista === 'notifiche' && notifiche?.length && !cerca ? (
             <Pressable onPress={tutteLette} hitSlop={10} style={s.azione} accessibilityRole="button">
               <Text style={[s.azioneTesto, { color: c.primario }]} numberOfLines={1}>
                 {t('lavoro.messaggi.tutteLette')}
@@ -178,6 +214,12 @@ export default function Messaggi() {
           )
         })}
       </View>
+
+      <CampoCerca
+        testo={scritto}
+        cambia={setScritto}
+        segnaposto={vista === 'chat' ? t('lavoro.cerca.chat') : t('lavoro.cerca.notifiche')}
+      />
 
       {vista === 'chat' && conWhatsapp ? (
         <View style={s.filtri} accessibilityRole="tablist">
@@ -212,6 +254,16 @@ export default function Messaggi() {
         <Text style={[s.vuoto, { color: c.rosso }]}>{errore}</Text>
       ) : !chat || !notifiche ? (
         <Caricamento style={{ marginTop: spazio.xxl }} />
+      ) : vista === 'chat' && cerca ? (
+        <RisultatiChat
+          // Un'altra ricerca riparte da zero.
+          key={`${cerca}|${conWhatsapp ? filtroChat : 'tutte'}`}
+          testo={cerca}
+          filtro={conWhatsapp ? filtroChat : 'tutte'}
+          chat={chatVisibili || []}
+          server={server}
+          uid={uid}
+        />
       ) : vista === 'chat' ? (
         <FlatList
           data={chatVisibili}
@@ -220,65 +272,24 @@ export default function Messaggi() {
           ListEmptyComponent={
             <StatoVuoto icona="chatbubbles-outline" titolo={t('lavoro.messaggi.nessunaChat')} testo={t('lavoro.messaggi.nessunaChatTesto')} />
           }
-          renderItem={({ item }) => {
-            const anteprima = item.ultimo ? testoDaHtml(item.ultimo.testo).replace(/\s+/g, ' ') : ''
-            return (
-              <Pressable
-                onPress={() =>
-                  router.push({ pathname: '/messaggi/[id]', params: { id: String(item.id), nome: item.nome, tipo: item.tipo } })
-                }
-                style={({ pressed }) => [s.riga, { backgroundColor: pressed ? c.superficie : 'transparent' }]}
-              >
-                <ConBadgeWhatsapp attivo={!!item.whatsapp} lato={50}>
-                  <Avatar
-                    url={item.partnerId ? urlAvatar(server, 'res.partner', item.partnerId) : undefined}
-                    nome={item.nome}
-                    icona={item.tipo === 'chat' || (item.whatsapp && !item.whatsapp.gruppo) ? undefined : 'people'}
-                    lato={50}
-                  />
-                </ConBadgeWhatsapp>
-                <View style={s.rigaCorpo}>
-                  <View style={s.rigaSopra}>
-                    <Text
-                      style={[s.rigaTitolo, { color: c.testo, fontWeight: item.nonLetti ? '800' : '600' }]}
-                      numberOfLines={1}
-                    >
-                      {item.tipo === 'chat' || item.whatsapp ? item.nome : `# ${item.nome}`}
-                    </Text>
-                    {item.whatsapp?.account ? (
-                      <View style={s.account}>
-                        <PillolaAccount nome={item.whatsapp.account} colore={coloreAccount(item.whatsapp.account)} />
-                      </View>
-                    ) : null}
-                    <Text style={[s.ora, { color: item.nonLetti ? c.primario : c.testo3 }]}>
-                      {quandoBreve(item.ultimo?.data || null)}
-                    </Text>
-                  </View>
-                  <View style={s.rigaSopra}>
-                    <Text style={[s.anteprima, { color: item.nonLetti ? c.testo : c.testo2 }]} numberOfLines={2}>
-                      {item.ultimo
-                        ? `${item.ultimo.mio ? `${t('lavoro.messaggi.tu')}: ` : item.tipo === 'chat' || (item.whatsapp && !item.whatsapp.gruppo) ? '' : `${nomeBreve(item.ultimo.autore)}: `}${anteprima}`
-                        : ' '}
-                    </Text>
-                    {item.nonLetti ? (
-                      <View style={[s.badge, { backgroundColor: c.primario }]}>
-                        <Text style={[s.badgeTesto, { color: c.primarioTesto }]}>{item.nonLetti > 99 ? '99+' : item.nonLetti}</Text>
-                      </View>
-                    ) : null}
-                  </View>
-                </View>
-              </Pressable>
-            )
-          }}
+          renderItem={({ item }) => <RigaChat item={item} server={server} />}
         />
       ) : (
         <FlatList
-          data={notifiche}
+          data={notificheVisibili}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           keyExtractor={(x) => String(x.id)}
           scrollEnabled={!scorrendo}
           refreshControl={<RefreshControl refreshing={ricarica} onRefresh={tiraGiu} tintColor={c.primario} />}
           ListEmptyComponent={
-            <StatoVuoto icona="mail-open-outline" titolo={t('lavoro.messaggi.tuttoLetto')} testo={t('lavoro.messaggi.nessunaNotifica')} />
+            cerca && !diOdoo ? (
+              <Caricamento style={{ marginTop: spazio.xxl }} />
+            ) : cerca ? (
+              <StatoVuoto icona="search-outline" titolo={t('schede.nessunRisultato')} testo={t('lavoro.cerca.nienteNotifiche', { testo: cerca })} />
+            ) : (
+              <StatoVuoto icona="mail-open-outline" titolo={t('lavoro.messaggi.tuttoLetto')} testo={t('lavoro.messaggi.nessunaNotifica')} />
+            )
           }
           renderItem={({ item }) => (
             <RigaScorrevole
@@ -326,19 +337,10 @@ const s = StyleSheet.create({
   rigaSopra: { flexDirection: 'row', alignItems: 'center', gap: spazio.s },
   rigaTitolo: { flex: 1, fontSize: 16 },
   ora: { fontSize: 12, fontVariant: ['tabular-nums'] },
-  account: { maxWidth: '42%' },
   piu: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   anteprima: { flex: 1, fontSize: 14, lineHeight: 19 },
-  filtri: { flexDirection: 'row', gap: spazio.s, paddingHorizontal: spazio.l, paddingBottom: spazio.s },
+  filtri: { flexDirection: 'row', gap: spazio.s, paddingHorizontal: spazio.l, paddingTop: spazio.s, paddingBottom: spazio.s },
   filtro: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 14, height: 32, borderRadius: 16 },
   filtroTesto: { fontSize: 14, fontWeight: '700' },
-  badge: { minWidth: 22, height: 22, borderRadius: 11, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' },
-  badgeTesto: { fontSize: 12, fontWeight: '800' },
   vuoto: { fontSize: 15, textAlign: 'center', marginTop: spazio.xl, paddingHorizontal: spazio.xl },
 })
-
-/** Il nome breve di chi scrive in un gruppo: «ticinoWEB, Rita Ispan» → «Rita», «+41 78 …» resta il numero. */
-function nomeBreve(autore: string): string {
-  const persona = autore.includes(', ') ? autore.split(', ').pop() || autore : autore
-  return /^\+?\d/.test(persona) ? persona : persona.split(' ')[0]
-}

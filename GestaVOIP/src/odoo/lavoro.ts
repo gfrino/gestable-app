@@ -96,7 +96,7 @@ export type Conversazione = {
   whatsapp?: { gruppo: boolean; account?: string }
 }
 
-type Membro = {
+export type Membro = {
   channel_id: M2o
   partner_id: M2o
   message_unread_counter?: number
@@ -124,7 +124,7 @@ type Canale = { id: Id; name: string; channel_type: string }
 type CanaleWhatsapp = { id: Id; whatsapp_number: string | false; whatsapp_partner_id: M2o }
 
 /** I tipi di messaggio che sono conversazione (non avvisi di sistema). */
-const TIPI_CONVERSAZIONE = ['comment', 'email', 'whatsapp_message']
+export const TIPI_CONVERSAZIONE = ['comment', 'email', 'whatsapp_message']
 
 /** Un gruppo WhatsApp ha un numero che finisce con «@g.us». */
 function eGruppoWhatsapp(numero: string | false | undefined): boolean {
@@ -166,7 +166,11 @@ async function mieiCanali(server: string, io: Id): Promise<Membro[]> {
 
 export async function conversazioni(server: string, uid: number): Promise<Conversazione[]> {
   const io = await mioPartner(server, uid)
-  const miei = await mieiCanali(server, io)
+  return descriviCanali(server, io, await mieiCanali(server, io))
+}
+
+/** Nome, foto, ultimo messaggio e non letti dei canali dati (le mie righe di discuss.channel.member). */
+export async function descriviCanali(server: string, io: Id, miei: Membro[]): Promise<Conversazione[]> {
   const ids = miei.map((m) => (m.channel_id ? m.channel_id[0] : 0)).filter(Boolean)
   if (!ids.length) {
     return []
@@ -295,13 +299,68 @@ export function urlFileAllegato(server: string, id: Id): string {
   return `${server}/web/content/${id}`
 }
 
-export async function messaggiChat(server: string, uid: number, canale: Id, limite = 60): Promise<MessaggioChat[]> {
+/** Un pezzo di chat lontano dagli ultimi messaggi: dal messaggio `da` al messaggio `a` (null: fino all'ultimo). */
+export type Finestra = { da: Id; a: Id | null }
+
+/** I messaggi di una chat che si vedono nelle bolle. */
+const dominioChat = (canale: Id): unknown[] => [
+  ['model', '=', 'discuss.channel'],
+  ['res_id', '=', canale],
+  ['message_type', '!=', 'notification'],
+]
+
+/** Gli id dei messaggi subito prima (o subito dopo) di quello dato, dal piu' vicino. */
+async function vicini(server: string, canale: Id, messaggio: Id, verso: 'prima' | 'dopo', quanti: number): Promise<Id[]> {
+  const righe = await callKw<{ id: Id }[]>(server, 'mail.message', 'search_read', [], {
+    domain: [...dominioChat(canale), ['id', verso === 'prima' ? '<' : '>', messaggio]],
+    fields: ['id'],
+    order: verso === 'prima' ? 'id desc' : 'id asc',
+    limit: quanti,
+  })
+  return righe.map((r) => r.id)
+}
+
+const INTORNO = 30
+
+/** La finestra attorno a un messaggio trovato con la ricerca; null se e' gia' tra gli ultimi, che si caricano sempre. */
+export async function finestraIntorno(server: string, canale: Id, messaggio: Id): Promise<Finestra | null> {
+  const [prima, dopo] = await Promise.all([
+    vicini(server, canale, messaggio, 'prima', INTORNO),
+    vicini(server, canale, messaggio, 'dopo', INTORNO),
+  ])
+  return dopo.length < INTORNO ? null : { da: prima[prima.length - 1] || messaggio, a: dopo[dopo.length - 1] }
+}
+
+/** Allarga la finestra di un altro pezzo verso i messaggi prima o dopo. Senza altro da caricare la restituisce uguale. */
+export async function allargaFinestra(server: string, canale: Id, f: Finestra, verso: 'prima' | 'dopo'): Promise<Finestra> {
+  const quanti = INTORNO * 2
+  if (verso === 'prima') {
+    const ids = await vicini(server, canale, f.da, 'prima', quanti)
+    return ids.length ? { ...f, da: ids[ids.length - 1] } : f
+  }
+  if (f.a === null) {
+    return f
+  }
+  const ids = await vicini(server, canale, f.a, 'dopo', quanti)
+  return { ...f, a: ids.length < quanti ? null : ids[ids.length - 1] }
+}
+
+export async function messaggiChat(
+  server: string,
+  uid: number,
+  canale: Id,
+  finestra: Finestra | null = null,
+): Promise<MessaggioChat[]> {
   const io = await mioPartner(server, uid)
   const righe = await callKw<Messaggio[]>(server, 'mail.message', 'search_read', [], {
-    domain: [['model', '=', 'discuss.channel'], ['res_id', '=', canale], ['message_type', '!=', 'notification']],
+    domain: [
+      ...dominioChat(canale),
+      ...(finestra ? [['id', '>=', finestra.da]] : []),
+      ...(finestra?.a ? [['id', '<=', finestra.a]] : []),
+    ],
     fields: ['body', 'author_id', 'date', 'attachment_ids', 'message_type'],
     order: 'id desc',
-    limit: limite,
+    limit: finestra ? 1000 : 60,
   })
   // Nome e tipo degli allegati in una sola lettura, per mostrare le foto nella chat.
   const ids = righe.flatMap((m) => m.attachment_ids || [])
@@ -573,25 +632,21 @@ export type Notifica = {
   recordId: Id
 }
 
-export async function postaInArrivo(server: string, limite = 80): Promise<Notifica[]> {
-  const righe = await callKw<
-    {
-      id: Id
-      subject: string | false
-      body: string
-      author_id: M2o
-      date: string
-      model: string | false
-      res_id: Id
-      record_name: string | false
-    }[]
-  >(server, 'mail.message', 'search_read', [], {
-    domain: [['needaction', '=', true]],
-    fields: ['subject', 'body', 'author_id', 'date', 'model', 'res_id', 'record_name'],
-    order: 'id desc',
-    limit: limite,
-  })
-  return righe.map((m) => ({
+export type RigaNotifica = {
+  id: Id
+  subject: string | false
+  body: string
+  author_id: M2o
+  date: string
+  model: string | false
+  res_id: Id
+  record_name: string | false
+}
+
+export const CAMPI_NOTIFICA = ['subject', 'body', 'author_id', 'date', 'model', 'res_id', 'record_name']
+
+export function notificaDaRiga(m: RigaNotifica): Notifica {
+  return {
     id: m.id,
     titolo: m.record_name || m.subject || '',
     testo: m.body,
@@ -600,7 +655,17 @@ export async function postaInArrivo(server: string, limite = 80): Promise<Notifi
     data: dataOdoo(m.date),
     modello: m.model || '',
     recordId: m.res_id,
-  }))
+  }
+}
+
+export async function postaInArrivo(server: string, limite = 80): Promise<Notifica[]> {
+  const righe = await callKw<RigaNotifica[]>(server, 'mail.message', 'search_read', [], {
+    domain: [['needaction', '=', true]],
+    fields: CAMPI_NOTIFICA,
+    order: 'id desc',
+    limit: limite,
+  })
+  return righe.map(notificaDaRiga)
 }
 
 export async function quanteNotifiche(server: string): Promise<number> {
