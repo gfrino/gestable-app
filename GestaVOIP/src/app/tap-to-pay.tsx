@@ -6,7 +6,6 @@
  */
 
 import Ionicons from '@expo/vector-icons/Ionicons'
-import * as SecureStore from 'expo-secure-store'
 import { useState } from 'react'
 import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
@@ -20,7 +19,6 @@ import { etichettaTapToPay, SimboloTapToPay } from '../ui/vendite/PulsanteTapToP
 import { collegaLettore, tapDisponibile, useTapToPay } from '../ui/vendite/TapToPay'
 import { useApp } from '../voip/Contesto'
 
-const CHIAVE_GUIDA = 'gestable.taptopay.guida'
 
 const SCHEDE = [
   { icona: 'card-outline', titolo: 'tap.guidaCarteTitolo', testo: 'tap.guidaCarteTesto' },
@@ -44,11 +42,8 @@ export default function TapToPayImpostazioni() {
     setOccupato(true)
     try {
       await collegaLettore({ server })
-      // Dopo i termini di Apple, una volta: la guida d'uso.
-      if (!(await SecureStore.getItemAsync(CHIAVE_GUIDA))) {
-        await SecureStore.setItemAsync(CHIAVE_GUIDA, '1')
-        await mostraGuidaTapToPay()
-      }
+      // Subito dopo l'attivazione (e i termini di Apple) la guida d'uso di Apple, ogni volta (requisito 4.1).
+      await mostraGuidaTapToPay()
     } catch {
       // l'errore lo mostra lo stato qui sotto
     } finally {
