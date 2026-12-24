@@ -4,7 +4,7 @@
  */
 
 import { useRef, useState } from 'react'
-import { Alert, Keyboard, Linking } from 'react-native'
+import { Alert, Keyboard, Linking, PermissionsAndroid, Platform } from 'react-native'
 import { t } from '../../i18n'
 import type { ComandoAllegati, EventoAllegati } from './pagina'
 
@@ -77,6 +77,20 @@ export function useAllegati() {
     return l
   }
 
+  /**
+   * Android da' la posizione esatta solo se si chiede insieme a quella
+   * approssimativa: la pagina da sola chiede la prima, e viene rifiutata.
+   */
+  async function permessoPosizione() {
+    const { ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION } = PermissionsAndroid.PERMISSIONS
+    const esito = await PermissionsAndroid.requestMultiple([ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION]).catch(() => null)
+    if (esito?.[ACCESS_FINE_LOCATION] === 'granted') {
+      pagina.current?.({ fai: 'posizione' })
+    } else {
+      evento({ ev: 'errorePosizione', codice: 1 })
+    }
+  }
+
   function evento(e: EventoAllegati) {
     const l = lettura.current
     if (e.ev === 'pezzo') {
@@ -105,6 +119,7 @@ export function useAllegati() {
       }
       const avvisi = [
         e.troppoGrandi.length ? t('lavoro.allegati.troppoGrandi', { mb: MASSIMO_MB, nomi: e.troppoGrandi.join(', ') }) : '',
+        ...e.nonLetti.map((nome) => t('lavoro.allegati.nonLetto', { nome })),
         e.troppi ? t('lavoro.allegati.troppi', { n: MASSIMO_FILE }) : '',
       ].filter(Boolean)
       if (avvisi.length) {
@@ -112,6 +127,9 @@ export function useAllegati() {
       }
     } else if (e.ev === 'cercaPosizione') {
       setAttesa('posizione')
+      if (Platform.OS === 'android') {
+        void permessoPosizione()
+      }
     } else if (e.ev === 'posizione') {
       setAttesa('')
       // Una sola posizione: quella nuova prende il posto di quella di prima.

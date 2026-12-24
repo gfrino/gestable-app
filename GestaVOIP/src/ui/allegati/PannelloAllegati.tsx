@@ -9,6 +9,13 @@ import { spazio, useColori } from '../tema'
 import { paginaAllegati, type ComandoAllegati, type EventoAllegati } from './pagina'
 import { MASSIMO_FILE, MASSIMO_MB } from './useAllegati'
 
+/**
+ * Da Android 12 la pagina legge la posizione solo con il permesso esatto, che
+ * il plugin di Stripe limita ad Android 11 (maxSdkVersion 30 nel manifest).
+ * Da togliere con la prima build che dichiara ACCESS_FINE_LOCATION senza limite.
+ */
+const POSIZIONE = Platform.OS !== 'android' || Number(Platform.Version) <= 30
+
 type Props = {
   aperto: boolean
   /** Indirizzo https della pagina: la posizione si legge solo da una pagina sicura. */
@@ -38,6 +45,7 @@ export function PannelloAllegati({ aperto, server, attesa, pronta, evento, riavv
         coloreTesto: c.testo2,
         sfondo: c.superficie,
         android: Platform.OS === 'android',
+        posizione: POSIZIONE,
         massimoByte: MASSIMO_MB * 1024 * 1024,
         massimoFile: MASSIMO_FILE,
       }),

@@ -14,11 +14,13 @@
 export type ComandoAllegati =
   | { fai: 'leggi'; id: number }
   | { fai: 'togli'; id: number }
+  /** Android: dopo che l'app ha chiesto il permesso. */
+  | { fai: 'posizione' }
 
 export type EventoAllegati =
   | { ev: 'pronto' }
   | { ev: 'prepara' }
-  | { ev: 'scelti'; file: FileScelto[]; troppoGrandi: string[]; troppi: boolean }
+  | { ev: 'scelti'; file: FileScelto[]; troppoGrandi: string[]; nonLetti: string[]; troppi: boolean }
   | { ev: 'pezzo'; id: number; dati: string; ultimo: boolean }
   | { ev: 'erroreFile'; id: number; motivo: string }
   | { ev: 'cercaPosizione' }
@@ -35,6 +37,7 @@ type Opzioni = {
   coloreTesto: string
   sfondo: string
   android: boolean
+  posizione: boolean
   massimoByte: number
   massimoFile: number
 }
@@ -95,20 +98,31 @@ const COPIONE = `
     return r
   }
 
+  // Un file appena scelto a volte non si legge al primo colpo (selettore foto di Android).
+  async function leggibile(f) {
+    for (var n = 0; n < 4; n++) {
+      try { await base64(f.slice(0, 1024)); return true } catch (e) {
+        await new Promise(function (ok) { setTimeout(ok, 400) })
+      }
+    }
+    return false
+  }
+
   async function scelti(e, comeFile) {
     var tutti = Array.prototype.slice.call(e.target.files || [])
     if (!tutti.length) return
     manda({ ev: 'prepara' })
     var liberi = Math.max(0, O.massimoFile - Object.keys(file).length)
-    var fuori = [], grandi = []
+    var fuori = [], grandi = [], rotti = []
     for (var n = 0; n < tutti.length && fuori.length < liberi; n++) {
+      if (!(await leggibile(tutti[n]))) { rotti.push(tutti[n].name || 'file'); continue }
       var r = await prepara(tutti[n], comeFile)
       if (r.dati.size > O.massimoByte) { grandi.push(r.nome); continue }
       var id = prossimo++
       file[id] = r.dati
       fuori.push({ id: id, nome: r.nome, tipo: r.tipo, peso: r.dati.size, anteprima: r.anteprima })
     }
-    manda({ ev: 'scelti', file: fuori, troppoGrandi: grandi, troppi: tutti.length > fuori.length + grandi.length })
+    manda({ ev: 'scelti', file: fuori, troppoGrandi: grandi, nonLetti: rotti, troppi: tutti.length > fuori.length + grandi.length + rotti.length })
   }
 
   function base64(b) {
@@ -136,16 +150,20 @@ const COPIONE = `
   window.allegati = function (c) {
     if (c.fai === 'leggi') leggi(c.id)
     else if (c.fai === 'togli') delete file[c.id]
+    else if (c.fai === 'posizione') trova()
   }
 
   el('foto').onclick = function () { apri('libreria') }
   el('documento').onclick = function () { apri('file') }
   el('fotocamera').onclick = function () { apri('camera') }
   el('contatto').onclick = function () { manda({ ev: 'contatto' }) }
-  el('posizione').onclick = function () {
+  if (O.posizione) el('posizione').onclick = function () {
+    manda({ ev: 'cercaPosizione' })
+    if (!O.android) trova()
+  }
+  function trova() {
     if (cerca) return
     cerca = true
-    manda({ ev: 'cercaPosizione' })
     navigator.geolocation.getCurrentPosition(
       function (p) { cerca = false; manda({ ev: 'posizione', lat: p.coords.latitude, lng: p.coords.longitude }) },
       function (e) { cerca = false; manda({ ev: 'errorePosizione', codice: e.code }) },
@@ -162,6 +180,7 @@ const pulito = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;')
 
 export function paginaAllegati(o: Opzioni): string {
   const tasti = (Object.keys(DISEGNI) as (keyof typeof DISEGNI)[])
+    .filter((k) => k !== 'posizione' || o.posizione)
     .map(
       (k) =>
         `<button id="${k}"><i style="background:${COLORI[k]}"><svg viewBox="0 0 24 24" aria-hidden="true">${DISEGNI[k]}</svg></i><span>${pulito(o.testi[k])}</span></button>`,
