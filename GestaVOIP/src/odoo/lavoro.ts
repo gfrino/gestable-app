@@ -7,6 +7,7 @@
 
 import { t } from '../i18n'
 import { callKw, ErroreOdoo, rpc, TIMEOUT_INVIO_MS } from './client'
+import { collega } from './collegamenti'
 import { dataOdoo } from './testo'
 
 type Id = number
@@ -143,6 +144,7 @@ type Messaggio = {
   date: string
   attachment_ids: Id[]
   message_type: string
+  parent_id?: M2o
 }
 
 /** I miei canali e chat: quelli fissati in Discuss, come li mostra Odoo. */
@@ -271,6 +273,8 @@ export async function descriviCanali(server: string, io: Id, miei: Membro[]): Pr
     .sort((a, b) => (b.ultimo?.data?.getTime() || 0) - (a.ultimo?.data?.getTime() || 0))
 }
 
+export type Citato = { id: Id; autore: string; mio: boolean; testo: string; allegati: AllegatoChat[] }
+
 export type MessaggioChat = {
   id: Id
   testo: string
@@ -279,6 +283,8 @@ export type MessaggioChat = {
   data: Date | null
   mio: boolean
   allegati: AllegatoChat[]
+  /** Il messaggio a cui risponde, se Odoo lo ha ancora. */
+  citato: Citato | null
   /** Il connettore WhatsApp ha ricevuto il messaggio ma non ne ha letto il contenuto («[text message]»). */
   illeggibile: boolean
 }
@@ -358,18 +364,36 @@ export async function messaggiChat(
       ...(finestra ? [['id', '>=', finestra.da]] : []),
       ...(finestra?.a ? [['id', '<=', finestra.a]] : []),
     ],
-    fields: ['body', 'author_id', 'date', 'attachment_ids', 'message_type'],
+    fields: ['body', 'author_id', 'date', 'attachment_ids', 'message_type', 'parent_id'],
     order: 'id desc',
     limit: finestra ? 1000 : 60,
   })
+  // I messaggi citati che non sono tra questi (solo della stessa chat: altri non si mostrano).
+  const citati = new Map<Id, Messaggio>(righe.map((m) => [m.id, m]))
+  const lontani = [...new Set(righe.flatMap((m) => (m.parent_id && !citati.has(m.parent_id[0]) ? [m.parent_id[0]] : [])))]
+  if (lontani.length) {
+    const altri = await callKw<Messaggio[]>(server, 'mail.message', 'search_read', [], {
+      domain: [...dominioChat(canale), ['id', 'in', lontani]],
+      fields: ['body', 'author_id', 'attachment_ids'],
+    }).catch(() => [])
+    for (const m of altri) citati.set(m.id, m)
+  }
   // Nome e tipo degli allegati in una sola lettura, per mostrare le foto nella chat.
-  const ids = righe.flatMap((m) => m.attachment_ids || [])
+  const ids = [...new Set([...citati.values()].flatMap((m) => m.attachment_ids || []))]
   const info = new Map<Id, AllegatoChat>()
   if (ids.length) {
-    const file = await callKw<{ id: Id; name: string; mimetype: string | false }[]>(server, 'ir.attachment', 'read', [ids, ['name', 'mimetype']]).catch(
+    const letti = await callKw<{ id: Id; name: string; mimetype: string | false }[]>(server, 'ir.attachment', 'read', [ids, ['name', 'mimetype']]).catch(
       () => [],
     )
-    for (const f of file) info.set(f.id, { id: f.id, nome: f.name || '', tipo: f.mimetype || '' })
+    for (const f of letti) info.set(f.id, { id: f.id, nome: f.name || '', tipo: f.mimetype || '' })
+  }
+  const file = (m: Messaggio) => (m.attachment_ids || []).map((id) => info.get(id) || { id, nome: '', tipo: '' })
+  const mio = (m: Messaggio) => !!m.author_id && m.author_id[0] === io
+  const citato = (m: Messaggio): Citato | null => {
+    const x = m.parent_id && citati.get(m.parent_id[0])
+    return x
+      ? { id: x.id, autore: x.author_id ? x.author_id[1] : '', mio: mio(x), testo: segnapostoWhatsapp(x.body) ? '' : x.body, allegati: file(x) }
+      : null
   }
   return righe
     .map((m) => ({
@@ -378,8 +402,9 @@ export async function messaggiChat(
       autore: m.author_id ? m.author_id[1] : '',
       autoreId: m.author_id ? m.author_id[0] : null,
       data: dataOdoo(m.date),
-      mio: !!m.author_id && m.author_id[0] === io,
-      allegati: (m.attachment_ids || []).map((id) => info.get(id) || { id, nome: '', tipo: '' }),
+      mio: mio(m),
+      allegati: file(m),
+      citato: citato(m),
       illeggibile: segnapostoWhatsapp(m.body),
     }))
     .reverse()
@@ -390,17 +415,33 @@ export async function messaggiChat(
  * come fa il compositore di Odoo: con «comment» resterebbe in Odoo senza
  * arrivare al telefono di chi lo deve leggere.
  */
-export async function inviaChat(server: string, canale: Id, html: string, whatsapp = false, allegati: Id[] = []): Promise<void> {
-  await rpc(server, '/mail/message/post', {
+export async function inviaChat(
+  server: string,
+  canale: Id,
+  html: string,
+  whatsapp = false,
+  allegati: Id[] = [],
+  /** Il messaggio a cui si risponde. */
+  risposta?: Id,
+): Promise<void> {
+  // In WhatsApp il testo parte com'e'; in Discuss Odoo prepara l'anteprima solo dei collegamenti veri.
+  const corpo = whatsapp || /<a\s/i.test(html) ? html : collega(html)
+  const r = await rpc<{ id?: Id; message_id?: Id } | null>(server, '/mail/message/post', {
     thread_model: 'discuss.channel',
     thread_id: canale,
     post_data: {
-      body: html,
+      body: corpo,
       message_type: whatsapp ? 'whatsapp_message' : 'comment',
       subtype_xmlid: 'mail.mt_comment',
       ...(allegati.length ? { attachment_ids: allegati } : {}),
+      ...(risposta ? { parent_id: risposta } : {}),
     },
   }, allegati.length ? TIMEOUT_INVIO_MS : undefined)
+  const id = r?.id || r?.message_id
+  if (id && !whatsapp && corpo !== html) {
+    // Come fa Discuss dopo l'invio; se non riesce resta il link.
+    rpc(server, '/mail/link_preview', { message_id: id }).catch(() => undefined)
+  }
 }
 
 /**

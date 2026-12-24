@@ -5,12 +5,14 @@
  */
 
 import Ionicons from '@expo/vector-icons/Ionicons'
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
+import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
+import * as Haptics from 'expo-haptics'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
   AppState,
+  Clipboard,
   FlatList,
   Image,
   KeyboardAvoidingView,
@@ -29,6 +31,12 @@ import { File, Paths } from 'expo-file-system'
 import { PannelloAllegati } from '../../ui/allegati/PannelloAllegati'
 import { StrisciaAllegati } from '../../ui/allegati/StrisciaAllegati'
 import { useAllegati } from '../../ui/allegati/useAllegati'
+import { BarraRisposta, Citazione, riassunto } from '../../ui/chat/Citazione'
+import { MenuMessaggio } from '../../ui/chat/MenuMessaggio'
+import { ScorriPerRispondere } from '../../ui/chat/ScorriPerRispondere'
+import { SchedaLink, TestoMessaggio } from '../../ui/chat/TestoMessaggio'
+import { anteprime, type Anteprima } from '../../odoo/anteprime'
+import { haLink, pezziDaHtml, type Pezzo } from '../../odoo/collegamenti'
 import { apriRecord } from '../../ui/apriRecord'
 import { apriMappa } from '../../ui/mappa'
 import { SceltaRicerca, type Opzione } from '../../ui/SceltaRicerca'
@@ -75,6 +83,7 @@ import { segnalaErrore } from '../../ui/crash'
 import { quandoArriva, segnaChatAperta } from '../../notifiche/push'
 import { ErroreOdoo } from '../../odoo/client'
 import { htmlDaTesto, oraBreve, posizioneDaHtml, testoDaHtml } from '../../odoo/testo'
+import type { VoceMenu } from '../../ui/MenuAzioni'
 import { useMenu } from '../../ui/MenuLaterale'
 import { Testata } from '../../ui/Testata'
 import { spazio, useColori } from '../../ui/tema'
@@ -117,6 +126,14 @@ export default function Conversazione() {
   const [allarga, setAllarga] = useState(false)
   const centrato = useRef(false)
   const [evidenza, setEvidenza] = useState(cercato)
+  // Il messaggio da portare al centro: quello della ricerca o quello citato che si e' toccato.
+  const [bersaglio, setBersaglio] = useState(cercato)
+  const spegni = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  // Il messaggio a cui si risponde, quello con il menu aperto e le anteprime dei link.
+  const [risposta, setRisposta] = useState<MessaggioChat | null>(null)
+  const [menu, setMenu] = useState<{ aperto: boolean; y: number; mio: boolean; testo: string; voci: VoceMenu[] } | null>(null)
+  const [schede, setSchede] = useState<Map<number, Anteprima>>(new Map())
+  const campo = useRef<TextInput>(null)
   const ultimoLetto = useRef(0)
   // Dopo il primo caricamento un aggiornamento fallito non apre avvisi: si
   // riprova da soli e, se manca la rete per piu' giri, lo dice una riga sopra il campo.
@@ -195,6 +212,12 @@ export default function Conversazione() {
         return
       }
       setMessaggi(m)
+      const conLink = m.filter((x) => haLink(x.testo) && !posizioneDaHtml(x.testo))
+      if (conLink.length) {
+        void anteprime(server, canale, conLink).then((a) => {
+          if (finestraOra.current === finestra) setSchede(a)
+        })
+      }
       caricato.current = true
       guasti.current = 0
       setSenzaRete(false)
@@ -366,10 +389,14 @@ export default function Conversazione() {
     setInvio(true)
     // Il messaggio e' partito verso Odoo ma la risposta non e' ancora arrivata.
     let inViaggio = false
+    // La citazione va sul primo messaggio che parte.
+    let citato = risposta?.id
     const manda = async (html: string, ids: number[] = []) => {
       inViaggio = true
-      await inviaChat(server, canale, html, !!wa, ids)
+      await inviaChat(server, canale, html, !!wa, ids, citato)
       inViaggio = false
+      citato = undefined
+      setRisposta(null)
     }
     try {
       const file = allegati.scelti.filter((x) => x.genere !== 'posizione')
@@ -511,8 +538,9 @@ export default function Conversazione() {
     setReg({ stato: 'invio', secondi, livello: 0, dati })
     try {
       const allegato = await caricaVocale(server, dati, !!wa?.connettore)
-      await inviaChat(server, canale, '', !!wa, [allegato])
+      await inviaChat(server, canale, '', !!wa, [allegato], risposta?.id)
       setReg(null)
+      setRisposta(null)
       await dopoInvio()
     } catch (e) {
       // La registrazione resta: si puo' riprovare senza ripeterla.
@@ -590,9 +618,74 @@ export default function Conversazione() {
     return () => stato.remove()
   }, [])
 
+  function apriPezzo(p: Pezzo) {
+    if (p.genere === 'telefono') {
+      const numero = p.apri || ''
+      Alert.alert(p.testo, undefined, [
+        { text: t('comune.annulla'), style: 'cancel' },
+        { text: t('lavoro.chat.copia'), onPress: () => Clipboard.setString(numero) },
+        { text: t('schede.chiama'), onPress: () => chiamaNumero(sessione, numero) },
+      ])
+    } else if (p.apri) {
+      Linking.openURL(p.apri).catch(() => Alert.alert(t('accesso.link'), t('lavoro.chat.linkNonApre')))
+    }
+  }
+
+  function rispondiA(m: MessaggioChat, attesa = 50) {
+    allegati.chiudi()
+    setRisposta(m)
+    // Dal menu: la tastiera si apre solo quando il menu e' chiuso del tutto.
+    setTimeout(() => campo.current?.focus(), attesa)
+  }
+
+  /** Tocco su una citazione: si va al messaggio originale. */
+  async function vaiA(messaggio: number) {
+    const qui = dati.findIndex((m) => m.id === messaggio)
+    if (qui >= 0) {
+      setEvidenza(messaggio)
+      clearTimeout(spegni.current)
+      spegni.current = setTimeout(() => setEvidenza(0), 2_500)
+      lista.current?.scrollToIndex({ index: qui, viewPosition: 0.5, animated: true })
+      return
+    }
+    const f = await finestraIntorno(server, canale, messaggio).catch(() => null)
+    if (f) {
+      centrato.current = false
+      setEvidenza(messaggio)
+      setBersaglio(messaggio)
+      setMessaggi(null)
+      mostra(f)
+    }
+  }
+
+  function vociDi(m: MessaggioChat): VoceMenu[] {
+    const scritto = posizioneDaHtml(m.testo) ? '' : testoDaHtml(m.testo)
+    const link = scritto ? pezziDaHtml(m.testo, server).find((p) => p.genere === 'link')?.apri : undefined
+    const voci: VoceMenu[] = []
+    if (puoRispondere) {
+      voci.push({ icona: 'arrow-undo', testo: t('lavoro.chat.rispondi'), onPress: () => rispondiA(m, 350) })
+    }
+    if (scritto) {
+      voci.push({ icona: 'copy-outline', testo: t('lavoro.chat.copia'), onPress: () => Clipboard.setString(scritto) })
+    }
+    if (link && link !== scritto) {
+      voci.push({ icona: 'link', testo: t('lavoro.chat.copiaLink'), onPress: () => Clipboard.setString(link) })
+    }
+    return voci
+  }
+
+  function apriMenu(m: MessaggioChat, y: number) {
+    const voci = reg ? [] : vociDi(m)
+    if (voci.length) {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined)
+      setMenu({ aperto: true, y, mio: m.mio, testo: riassunto(m), voci })
+    }
+  }
+
+  const puoRispondere = !wa?.chiusa && !reg && !invio
   const pronto = !!testo.trim() || allegati.scelti.length > 0
   const dati = messaggi ? [...messaggi].reverse() : []
-  const posto = cercato ? dati.findIndex((m) => m.id === cercato) : -1
+  const posto = bersaglio ? dati.findIndex((m) => m.id === bersaglio) : -1
 
   // Il messaggio cercato al centro, evidenziato per qualche secondo.
   function centra() {
@@ -601,11 +694,14 @@ export default function Conversazione() {
     }
     centrato.current = true
     lista.current?.scrollToIndex({ index: posto, viewPosition: 0.5, animated: false })
-    setTimeout(() => setEvidenza(0), 4_000)
+    clearTimeout(spegni.current)
+    spegni.current = setTimeout(() => setEvidenza(0), 4_000)
   }
 
   return (
     <SafeAreaView style={[s.pagina, { backgroundColor: scuro ? '#232846' : '#EEF2F8' }]} edges={['top', 'bottom', 'left', 'right']}>
+      {/* Scorrere a destra risponde a un messaggio: per tornare indietro si parte dal bordo. */}
+      <Stack.Screen options={{ fullScreenGestureEnabled: false }} />
       {/* La stessa sfumatura «Aurora» della scheda Odoo e della scheda GestABLE. */}
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, { experimental_backgroundImage: scuro ? AURORA : AURORA_CHIARA }]} />
       <Testata
@@ -693,14 +789,19 @@ export default function Conversazione() {
               const nuovoGiorno = !prima || giorno(prima.data) !== giorno(item.data)
               const stessoAutore = prima && prima.autoreId === item.autoreId && !nuovoGiorno
               const posizione = posizioneDaHtml(item.testo)
-              const corpo = posizione ? '' : testoDaHtml(item.testo)
+              const scheda = posizione ? undefined : schede.get(item.id)
+              const tieni = (y: number) => apriMenu(item, y)
               return (
                 <View>
                   {nuovoGiorno ? (
                     <Text style={[s.giorno, { color: c.testo3 }]}>{giorno(item.data)}</Text>
                   ) : null}
+                  <ScorriPerRispondere attivo={puoRispondere} rispondi={() => rispondiA(item)}>
                   <View style={[s.riga, item.mio ? s.rigaMia : s.rigaAltri, { marginTop: stessoAutore ? 6 : spazio.m }]}>
-                    <View
+                    <Pressable
+                      // Non e' un pulsante: chi usa VoiceOver trova dentro testo, link e allegati.
+                      accessible={false}
+                      onLongPress={(e) => tieni(e.nativeEvent.pageY)}
                       style={[
                         s.bolla,
                         item.mio
@@ -719,12 +820,30 @@ export default function Conversazione() {
                           {item.autore}
                         </Text>
                       ) : null}
-                      {corpo ? (
-                        <Text style={[s.testo, { color: item.mio ? c.primarioTesto : c.testo }]}>{corpo}</Text>
+                      {item.citato ? (
+                        <Citazione
+                          server={server}
+                          citato={item.citato}
+                          chiaro={item.mio}
+                          tocca={() => void vaiA(item.citato!.id)}
+                          tieni={tieni}
+                        />
                       ) : null}
+                      {scheda ? (
+                        <SchedaLink
+                          anteprima={scheda}
+                          mio={item.mio}
+                          apri={() => apriPezzo({ testo: '', apri: scheda.url, genere: 'link' })}
+                          tieni={tieni}
+                        />
+                      ) : null}
+                      {posizione ? null : (
+                        <TestoMessaggio html={item.testo} server={server} mio={item.mio} apri={apriPezzo} tieni={tieni} />
+                      )}
                       {posizione ? (
                         <Pressable
                           onPress={() => void apriMappa(`${posizione.lat},${posizione.lng}`)}
+                          onLongPress={(e) => tieni(e.nativeEvent.pageY)}
                           accessibilityRole="button"
                           style={[s.file, { backgroundColor: item.mio ? 'rgba(255,255,255,0.18)' : c.superficie2 }]}
                         >
@@ -749,6 +868,7 @@ export default function Conversazione() {
                           <Pressable
                             key={a.id}
                             onPress={() => setFoto(a)}
+                            onLongPress={(e) => tieni(e.nativeEvent.pageY)}
                             accessibilityRole="imagebutton"
                             accessibilityLabel={t('lavoro.chat.foto')}
                             style={s.fotoTocco}
@@ -772,9 +892,9 @@ export default function Conversazione() {
                         ) : (
                           <Pressable
                             key={a.id}
-                            onPress={() => void apriFile(a)}
                             // Un biglietto da visita non ha una pagina da mostrare: si vede il nome.
-                            disabled={a.tipo.includes('vcard')}
+                            onPress={a.tipo.includes('vcard') ? undefined : () => void apriFile(a)}
+                            onLongPress={(e) => tieni(e.nativeEvent.pageY)}
                             accessibilityRole="button"
                             style={[s.file, { backgroundColor: item.mio ? 'rgba(255,255,255,0.18)' : c.superficie2 }]}
                           >
@@ -800,8 +920,9 @@ export default function Conversazione() {
                           <Spunte id={item.id} letto={letto} chiaro={item.mio} />
                         ) : null}
                       </View>
-                    </View>
+                    </Pressable>
                   </View>
+                  </ScorriPerRispondere>
                 </View>
               )
             }}
@@ -835,8 +956,9 @@ export default function Conversazione() {
           <BarraRegistrazione reg={reg} colore={wa ? VERDE_WHATSAPP : c.primario} scarta={scartaVocale} invia={toccaInviaVocale} />
         ) : (
           <>
+            {risposta ? <BarraRisposta server={server} citato={risposta} annulla={() => setRisposta(null)} /> : null}
             {allegati.scelti.length ? <StrisciaAllegati scelti={allegati.scelti} bloccata={invio} togli={allegati.togli} /> : null}
-            <View style={[s.scrivi, { borderTopColor: c.bordo }, allegati.scelti.length > 0 && { borderTopWidth: 0 }]}>
+            <View style={[s.scrivi, { borderTopColor: c.bordo }, (allegati.scelti.length > 0 || risposta) && { borderTopWidth: 0 }]}>
               <Pressable
                 onPress={allegati.aperto ? allegati.chiudi : allegati.apri}
                 disabled={invio}
@@ -848,6 +970,7 @@ export default function Conversazione() {
                 <Ionicons name={allegati.aperto ? 'close' : 'add'} size={30} color={c.primario} />
               </Pressable>
               <TextInput
+                ref={campo}
                 style={[s.campo, { backgroundColor: c.superficie, borderColor: c.bordo, color: c.testo }]}
                 value={testo}
                 onChangeText={setTesto}
@@ -887,6 +1010,14 @@ export default function Conversazione() {
           />
         ) : null}
       </KeyboardAvoidingView>
+      <MenuMessaggio
+        aperto={!!menu?.aperto}
+        y={menu?.y || 0}
+        mio={!!menu?.mio}
+        testo={menu?.testo || ''}
+        voci={menu?.voci || []}
+        chiudi={() => setMenu((x) => x && { ...x, aperto: false })}
+      />
       <SceltaRicerca
         aperto={scegliContatto}
         titolo={t('lavoro.allegati.contatto')}
@@ -1017,7 +1148,6 @@ const s = StyleSheet.create({
     elevation: 1,
   },
   autore: { fontSize: 13, fontWeight: '700', marginBottom: 2 },
-  testo: { fontSize: 16, lineHeight: 21 },
   allegato: { fontSize: 13, marginTop: 4, fontStyle: 'italic' },
   fotoTocco: { marginTop: 4 },
   foto: { width: 230, height: 230, borderRadius: 14 },
