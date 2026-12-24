@@ -25,8 +25,11 @@ export class ErroreOdoo extends Error {
 }
 
 const TIMEOUT_MS = 15_000
-/** Con un file da caricare o da passare a WhatsApp: con poca rete 15 secondi non bastano. */
-export const TIMEOUT_FILE_MS = 90_000
+/**
+ * Con un file da caricare o da passare a WhatsApp: con poca rete 15 secondi non
+ * bastano, e un video Odoo lo converte e lo carica su WhatsApp prima di rispondere.
+ */
+export const TIMEOUT_INVIO_MS = 200_000
 
 /** Da quello che l'operatore digita a un indirizzo pulito. */
 export function normalizzaIndirizzo(testo: string): string {

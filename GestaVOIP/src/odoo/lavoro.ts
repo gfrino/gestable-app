@@ -6,7 +6,7 @@
  */
 
 import { t } from '../i18n'
-import { callKw, ErroreOdoo, rpc, TIMEOUT_FILE_MS } from './client'
+import { callKw, ErroreOdoo, rpc, TIMEOUT_INVIO_MS } from './client'
 import { dataOdoo } from './testo'
 
 type Id = number
@@ -400,7 +400,7 @@ export async function inviaChat(server: string, canale: Id, html: string, whatsa
       subtype_xmlid: 'mail.mt_comment',
       ...(allegati.length ? { attachment_ids: allegati } : {}),
     },
-  }, allegati.length ? TIMEOUT_FILE_MS : undefined)
+  }, allegati.length ? TIMEOUT_INVIO_MS : undefined)
 }
 
 /**
@@ -413,18 +413,39 @@ export async function inviaChat(server: string, canale: Id, html: string, whatsa
  * Enterprise accetta invece solo «audio/ogg».
  */
 export async function caricaVocale(server: string, dati: string, codec: boolean): Promise<Id> {
-  const campi = await callKw<Record<string, unknown>>(server, 'ir.attachment', 'fields_get', [], { attributes: ['type'] })
+  return caricaFile(server, `vocale-${adesso()}.ogg`, codec ? 'audio/ogg; codecs=opus' : 'audio/ogg', dati)
+}
+
+/** «20261224-114624», per dare un nome a un file che non ce l'ha. */
+export function adesso(): string {
   const d = new Date()
   const due = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}${due(d.getMonth() + 1)}${due(d.getDate())}-${due(d.getHours())}${due(d.getMinutes())}${due(d.getSeconds())}`
+}
+
+/** Carica un file (base64) e torna l'allegato in attesa, da mandare con inviaChat. */
+export async function caricaFile(server: string, nome: string, tipo: string, dati: string): Promise<Id> {
+  const campi = await callKw<Record<string, unknown>>(server, 'ir.attachment', 'fields_get', [], { attributes: ['type'] })
   return callKw<Id>(server, 'ir.attachment', 'create', [
     {
-      name: `vocale-${d.getFullYear()}${due(d.getMonth() + 1)}${due(d.getDate())}-${due(d.getHours())}${due(d.getMinutes())}${due(d.getSeconds())}.ogg`,
+      name: nome,
       ['datas' in campi ? 'datas' : 'raw']: dati,
-      mimetype: codec ? 'audio/ogg; codecs=opus' : 'audio/ogg',
+      // Senza tipo lo ricava Odoo dal nome.
+      ...(tipo ? { mimetype: tipo } : {}),
       res_model: 'mail.compose.message',
       res_id: 0,
     },
-  ], {}, TIMEOUT_FILE_MS)
+  ], {}, TIMEOUT_INVIO_MS)
+}
+
+/**
+ * Il messaggio con una posizione: segnaposto e collegamento alla mappa. Il
+ * modulo WhatsApp di ticinoWEB lo riconosce e manda una posizione vera; senza,
+ * parte cosi' com'e' e si apre nelle mappe.
+ */
+export function htmlPosizione(lat: number, lng: number): string {
+  const url = `https://maps.google.com/?q=${lat.toFixed(6)},${lng.toFixed(6)}`
+  return `<p>📍 ${t('lavoro.allegati.posizione')}<br><a href="${url}" target="_blank">${url}</a></p>`
 }
 
 // ---------------------------------------------------------------------------

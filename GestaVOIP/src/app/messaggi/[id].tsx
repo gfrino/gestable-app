@@ -26,7 +26,12 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { WebView } from 'react-native-webview'
 import { File, Paths } from 'expo-file-system'
+import { PannelloAllegati } from '../../ui/allegati/PannelloAllegati'
+import { StrisciaAllegati } from '../../ui/allegati/StrisciaAllegati'
+import { useAllegati } from '../../ui/allegati/useAllegati'
 import { apriRecord } from '../../ui/apriRecord'
+import { apriMappa } from '../../ui/mappa'
+import { SceltaRicerca, type Opzione } from '../../ui/SceltaRicerca'
 import { Foglio } from '../../ui/Foglio'
 import { FotoZoom } from '../../ui/FotoZoom'
 import { BarraRegistrazione, type Registrazione } from '../../ui/vocale/BarraRegistrazione'
@@ -34,12 +39,17 @@ import { BollaVocale, type Ascolto } from '../../ui/vocale/BollaVocale'
 import { MotoreVocale, type Motore } from '../../ui/vocale/MotoreVocale'
 import type { ComandoMotore, EventoMotore } from '../../ui/vocale/pagina'
 import { loc, t } from '../../i18n'
+import { cercaContatti, type Contatto } from '../../odoo/contatti'
+import { base64DaTesto, vcardDi } from '../../odoo/vcard'
 import {
+  adesso,
   allargaFinestra,
   altroNellaChat,
+  caricaFile,
   caricaVocale,
   coloreAccount,
   finestraIntorno,
+  htmlPosizione,
   infoWhatsapp,
   inviaChat,
   letture,
@@ -64,7 +74,7 @@ import { colleghi } from '../../voip/api'
 import { segnalaErrore } from '../../ui/crash'
 import { quandoArriva, segnaChatAperta } from '../../notifiche/push'
 import { ErroreOdoo } from '../../odoo/client'
-import { htmlDaTesto, oraBreve, testoDaHtml } from '../../odoo/testo'
+import { htmlDaTesto, oraBreve, posizioneDaHtml, testoDaHtml } from '../../odoo/testo'
 import { useMenu } from '../../ui/MenuLaterale'
 import { Testata } from '../../ui/Testata'
 import { spazio, useColori } from '../../ui/tema'
@@ -138,6 +148,12 @@ export default function Conversazione() {
   const [reg, setReg] = useState<Registrazione | null>(null)
   // «Invia» toccato mentre registra: parte appena la registrazione e' conclusa.
   const daInviare = useRef(false)
+  // «+»: file, posizione e contatti scelti e non ancora inviati.
+  const allegati = useAllegati()
+  const [scegliContatto, setScegliContatto] = useState(false)
+  const trovati = useRef<Contatto[]>([])
+  // Quelli gia' su Odoo: se l'invio non riesce, riprovando non si caricano di nuovo.
+  const caricati = useRef(new Map<string, number>())
   const inChiamata = !!useTelefono().chiamata
   const lista = useRef<FlatList<MessaggioChat>>(null)
   const server = sessione?.server || ''
@@ -344,19 +360,75 @@ export default function Conversazione() {
 
   async function invia() {
     const pulito = testo.trim()
-    if (!pulito || invio) {
+    if ((!pulito && !allegati.scelti.length) || invio) {
       return
     }
     setInvio(true)
+    // Il messaggio e' partito verso Odoo ma la risposta non e' ancora arrivata.
+    let inViaggio = false
+    const manda = async (html: string, ids: number[] = []) => {
+      inViaggio = true
+      await inviaChat(server, canale, html, !!wa, ids)
+      inViaggio = false
+    }
     try {
-      await inviaChat(server, canale, htmlDaTesto(pulito), !!wa)
-      setTesto('')
+      const file = allegati.scelti.filter((x) => x.genere !== 'posizione')
+      const ids: number[] = []
+      for (const x of file) {
+        let gia = caricati.current.get(x.chiave)
+        if (!gia) {
+          gia =
+            x.genere === 'file'
+              ? await caricaFile(server, x.nome || `file-${adesso()}`, x.tipo, await allegati.leggi(x))
+              : await caricaFile(server, `${x.nome.replace(/[\\/:*?"<>|]/g, ' ')}.vcf`, 'text/vcard', base64DaTesto(x.vcard))
+          caricati.current.set(x.chiave, gia)
+        }
+        ids.push(gia)
+      }
+      // WhatsApp di Odoo Enterprise accetta un solo allegato per messaggio.
+      const gruppi = wa && !wa.connettore ? ids.map((x) => [x]) : ids.length ? [ids] : []
+      let html = pulito ? htmlDaTesto(pulito) : ''
+      if (!gruppi.length && html) {
+        await manda(html)
+        setTesto('')
+      }
+      let inviati = 0
+      for (const g of gruppi) {
+        await manda(html, g)
+        html = ''
+        setTesto('')
+        // Quello che e' partito esce dalla striscia: riprovando non si manda due volte.
+        file.slice(inviati, inviati + g.length).forEach(allegati.togli)
+        inviati += g.length
+      }
+      for (const x of allegati.scelti) {
+        if (x.genere === 'posizione') {
+          await manda(htmlPosizione(x.lat, x.lng))
+          allegati.togli(x)
+        }
+      }
       await dopoInvio()
     } catch (e) {
       segnalaErrore(new Error(dettaglio(e)), 'chat: invio')
-      Alert.alert(t('lavoro.chat.nonInviato'), e instanceof Error ? e.message : String(e))
+      const forse = inViaggio && e instanceof ErroreOdoo && (e.tipo === 'rete' || e.tipo === 'occupato')
+      Alert.alert(t('lavoro.chat.nonInviato'), forse ? t('lavoro.allegati.forse') : e instanceof Error ? e.message : String(e))
+      void carica()
     } finally {
       setInvio(false)
+    }
+  }
+
+  async function cercaPerContatto(cerca: string): Promise<Opzione[]> {
+    const righe = await cercaContatti(server, cerca, { ruolo: null, tipo: null }, 0)
+    trovati.current = righe.filter((x) => x.telefono || x.cellulare)
+    return trovati.current.map((x) => ({ id: x.id, nome: [x.nome, x.azienda].filter(Boolean).join(' · ') }))
+  }
+
+  function prendiContatto(o: Opzione | null) {
+    setScegliContatto(false)
+    const x = trovati.current.find((y) => y.id === o?.id)
+    if (x) {
+      allegati.aggiungiContatto(x.nome, vcardDi(x))
     }
   }
 
@@ -518,6 +590,7 @@ export default function Conversazione() {
     return () => stato.remove()
   }, [])
 
+  const pronto = !!testo.trim() || allegati.scelti.length > 0
   const dati = messaggi ? [...messaggi].reverse() : []
   const posto = cercato ? dati.findIndex((m) => m.id === cercato) : -1
 
@@ -619,7 +692,8 @@ export default function Conversazione() {
               const prima = dati[index + 1]
               const nuovoGiorno = !prima || giorno(prima.data) !== giorno(item.data)
               const stessoAutore = prima && prima.autoreId === item.autoreId && !nuovoGiorno
-              const corpo = testoDaHtml(item.testo)
+              const posizione = posizioneDaHtml(item.testo)
+              const corpo = posizione ? '' : testoDaHtml(item.testo)
               return (
                 <View>
                   {nuovoGiorno ? (
@@ -647,6 +721,23 @@ export default function Conversazione() {
                       ) : null}
                       {corpo ? (
                         <Text style={[s.testo, { color: item.mio ? c.primarioTesto : c.testo }]}>{corpo}</Text>
+                      ) : null}
+                      {posizione ? (
+                        <Pressable
+                          onPress={() => void apriMappa(`${posizione.lat},${posizione.lng}`)}
+                          accessibilityRole="button"
+                          style={[s.file, { backgroundColor: item.mio ? 'rgba(255,255,255,0.18)' : c.superficie2 }]}
+                        >
+                          <Ionicons name="location" size={26} color={item.mio ? c.primarioTesto : c.rosso} />
+                          <View style={s.posizione}>
+                            <Text style={[s.fileNome, { color: item.mio ? c.primarioTesto : c.testo }]} numberOfLines={1}>
+                              {posizione.nome || t('lavoro.allegati.posizione')}
+                            </Text>
+                            <Text style={[s.apriMappa, { color: item.mio ? c.primarioTesto : c.primario }]} numberOfLines={1}>
+                              {t('lavoro.allegati.apriMappa')}
+                            </Text>
+                          </View>
+                        </Pressable>
                       ) : null}
                       {item.illeggibile ? (
                         <Text style={[s.allegato, { color: item.mio ? c.primarioTesto : c.testo2 }]}>
@@ -682,6 +773,8 @@ export default function Conversazione() {
                           <Pressable
                             key={a.id}
                             onPress={() => void apriFile(a)}
+                            // Un biglietto da visita non ha una pagina da mostrare: si vede il nome.
+                            disabled={a.tipo.includes('vcard')}
                             accessibilityRole="button"
                             style={[s.file, { backgroundColor: item.mio ? 'rgba(255,255,255,0.18)' : c.superficie2 }]}
                           >
@@ -741,33 +834,67 @@ export default function Conversazione() {
         ) : reg ? (
           <BarraRegistrazione reg={reg} colore={wa ? VERDE_WHATSAPP : c.primario} scarta={scartaVocale} invia={toccaInviaVocale} />
         ) : (
-        <View style={[s.scrivi, { borderTopColor: c.bordo }]}>
-          <TextInput
-            style={[s.campo, { backgroundColor: c.superficie, borderColor: c.bordo, color: c.testo }]}
-            value={testo}
-            onChangeText={setTesto}
-            placeholder={wa ? t('lavoro.whatsapp.scrivi') : t('lavoro.chat.scrivi')}
-            placeholderTextColor={c.testo3}
-            multiline
-            accessibilityLabel={t('lavoro.chat.messaggio')}
-          />
-          {/* Campo vuoto: microfono, come in WhatsApp. */}
-          <Pressable
-            onPress={testo.trim() ? invia : registra}
-            disabled={invio}
-            style={({ pressed }) => [s.invia, { backgroundColor: wa ? VERDE_WHATSAPP : c.primario, opacity: pressed ? 0.8 : 1 }]}
-            accessibilityRole="button"
-            accessibilityLabel={testo.trim() ? t('lavoro.chat.invia') : t('lavoro.vocale.registra')}
-          >
-            {invio ? (
-              <ActivityIndicator size="small" color={c.primarioTesto} />
-            ) : (
-              <Ionicons name={testo.trim() ? 'arrow-up' : 'mic'} size={22} color={wa ? '#FFFFFF' : c.primarioTesto} />
-            )}
-          </Pressable>
-        </View>
+          <>
+            {allegati.scelti.length ? <StrisciaAllegati scelti={allegati.scelti} bloccata={invio} togli={allegati.togli} /> : null}
+            <View style={[s.scrivi, { borderTopColor: c.bordo }, allegati.scelti.length > 0 && { borderTopWidth: 0 }]}>
+              <Pressable
+                onPress={allegati.aperto ? allegati.chiudi : allegati.apri}
+                disabled={invio}
+                style={({ pressed }) => [s.piu, { opacity: pressed || invio ? 0.5 : 1 }]}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: allegati.aperto }}
+                accessibilityLabel={t(allegati.aperto ? 'lavoro.allegati.chiudi' : 'lavoro.allegati.apri')}
+              >
+                <Ionicons name={allegati.aperto ? 'close' : 'add'} size={30} color={c.primario} />
+              </Pressable>
+              <TextInput
+                style={[s.campo, { backgroundColor: c.superficie, borderColor: c.bordo, color: c.testo }]}
+                value={testo}
+                onChangeText={setTesto}
+                onFocus={allegati.chiudi}
+                editable={!invio}
+                placeholder={allegati.scelti.length ? t('lavoro.allegati.didascalia') : wa ? t('lavoro.whatsapp.scrivi') : t('lavoro.chat.scrivi')}
+                placeholderTextColor={c.testo3}
+                multiline
+                accessibilityLabel={t('lavoro.chat.messaggio')}
+              />
+              {/* Campo vuoto e nessun allegato: microfono, come in WhatsApp. */}
+              <Pressable
+                onPress={pronto ? invia : registra}
+                disabled={invio}
+                style={({ pressed }) => [s.invia, { backgroundColor: wa ? VERDE_WHATSAPP : c.primario, opacity: pressed ? 0.8 : 1 }]}
+                accessibilityRole="button"
+                accessibilityLabel={pronto ? t('lavoro.chat.invia') : t('lavoro.vocale.registra')}
+              >
+                {invio ? (
+                  <ActivityIndicator size="small" color={c.primarioTesto} />
+                ) : (
+                  <Ionicons name={pronto ? 'arrow-up' : 'mic'} size={22} color={wa ? '#FFFFFF' : c.primarioTesto} />
+                )}
+              </Pressable>
+            </View>
+          </>
         )}
+        {allegati.montato ? (
+          <PannelloAllegati
+            key={allegati.giro}
+            aperto={allegati.aperto && !reg && !wa?.chiusa}
+            server={server}
+            attesa={allegati.attesa}
+            pronta={allegati.pronta}
+            evento={(e) => (e.ev === 'contatto' ? setScegliContatto(true) : allegati.evento(e))}
+            riavviata={allegati.riavviata}
+          />
+        ) : null}
       </KeyboardAvoidingView>
+      <SceltaRicerca
+        aperto={scegliContatto}
+        titolo={t('lavoro.allegati.contatto')}
+        cerca={cercaPerContatto}
+        scelti={[]}
+        chiudi={() => setScegliContatto(false)}
+        scegli={prendiContatto}
+      />
       {conMotore ? <MotoreVocale ref={collegaMotore} server={server} evento={eventoMotore} /> : null}
       <FotoZoom uri={foto ? urlImmagineAllegato(server, foto.id, 2400) : ''} chiudi={chiudiFoto} />
       <Foglio aperto={file !== null} titolo={file?.nome || t('lavoro.chat.file')} chiudi={() => setFile(null)} fatto={t('comune.chiudi')}>
@@ -835,6 +962,7 @@ async function scarica(server: string, a: AllegatoChat, nome: string): Promise<s
 /** Icona di un file allegato secondo il tipo. */
 function iconaFile(tipo: string): keyof typeof Ionicons.glyphMap {
   if (tipo.startsWith('video/')) return 'videocam'
+  if (tipo.includes('vcard')) return 'person'
   if (tipo === 'application/pdf') return 'document-text'
   return 'document-attach'
 }
@@ -895,6 +1023,8 @@ const s = StyleSheet.create({
   foto: { width: 230, height: 230, borderRadius: 14 },
   file: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4, paddingHorizontal: 10, paddingVertical: 9, borderRadius: 12, maxWidth: 240 },
   fileNome: { fontSize: 14, fontWeight: '600', flexShrink: 1 },
+  posizione: { flexShrink: 1 },
+  apriMappa: { fontSize: 13, marginTop: 1 },
   piede: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-end', gap: 4, marginTop: 2, minHeight: 21 },
   ora: { fontSize: 12, opacity: 0.8 },
   spunte: { marginRight: -3, marginVertical: -2 },
@@ -907,6 +1037,7 @@ const s = StyleSheet.create({
   senzaReteTesto: { fontSize: 13, fontWeight: '600' },
   scrivi: { flexDirection: 'row', alignItems: 'flex-end', gap: spazio.s, padding: spazio.s, borderTopWidth: StyleSheet.hairlineWidth },
   campo: { flex: 1, minHeight: 42, maxHeight: 130, borderWidth: 1, borderRadius: 21, paddingHorizontal: 16, paddingTop: 11, paddingBottom: 10, fontSize: 16 },
+  piu: { width: 36, height: 42, alignItems: 'center', justifyContent: 'center', marginRight: -4 },
   account: { alignItems: 'center', paddingTop: spazio.s },
   chiusa: { flexDirection: 'row', alignItems: 'flex-start', gap: spazio.s, padding: spazio.m, borderTopWidth: StyleSheet.hairlineWidth },
   chiusaTesto: { flex: 1, fontSize: 14, lineHeight: 19 },

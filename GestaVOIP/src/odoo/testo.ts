@@ -135,3 +135,21 @@ export function brano(testo: string, parole: string[]): Pezzo[] {
   }
   return pezzi
 }
+
+/**
+ * La posizione in un messaggio che non contiene altro: quella mandata da
+ * GestABLE (collegamento alla mappa) o ricevuta da WhatsApp («Lat: …, Lng: …»).
+ */
+export function posizioneDaHtml(html: string | false | null | undefined): { lat: number; lng: number; nome: string } | null {
+  const testo = testoDaHtml(html)
+  if (!testo.startsWith('📍') || testo.length > 600) {
+    return null
+  }
+  const m =
+    /^📍[^\n]{0,80}\s+https:\/\/maps\.google\.com\/\?q=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/.exec(testo) ||
+    /Lat: (-?\d+(?:\.\d+)?), Lng: (-?\d+(?:\.\d+)?)/.exec(testo)
+  if (!m) {
+    return null
+  }
+  return { lat: Number(m[1]), lng: Number(m[2]), nome: /^Name: (.+)$/m.exec(testo)?.[1] || '' }
+}
