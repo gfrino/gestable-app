@@ -3,17 +3,18 @@
  * Bozze, Fornitori da pagare, Tutte) con il numero accanto, la ricerca e in
  * alto quanto c'e' da incassare e quanto e' scaduto. L'ultimo filtro scelto
  * resta, e l'ultima copia di ogni elenco si mostra subito all'apertura.
- * Il menu ≡ in alto a destra apre i Pagamenti.
+ * Il menu ≡ in alto a destra apre i Pagamenti. Aperta dalla scheda di un
+ * contatto (parametro «cliente») mostra tutte le fatture di quel cliente.
  */
 
 import Ionicons from '@expo/vector-icons/Ionicons'
-import { useFocusEffect, useRouter } from 'expo-router'
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { t, tn } from '../../i18n'
 import { leggi, scrivi } from '../../odoo/archivio'
-import { conteggi, fatture, FILTRI, riepilogo, type Fattura, type Filtro, type Riepilogo } from '../../odoo/fatturazione'
+import { conteggi, fatture, fattureCliente, FILTRI, riepilogo, type Fattura, type Filtro, type Riepilogo } from '../../odoo/fatturazione'
 import { Caricamento } from '../../ui/Caricamento'
 import { data } from '../../ui/formatoCrm'
 import { coloreStato, importo, testoStato } from '../../ui/formatoFatturazione'
@@ -28,6 +29,8 @@ const CHIAVE_FILTRO = 'fatturazione-filtro'
 export default function SchermataFatturazione() {
   const c = useColori()
   const router = useRouter()
+  const param = useLocalSearchParams<{ cliente?: string; clienteNome?: string }>()
+  const cliente = param.cliente ? Number(param.cliente) : 0
   const { sessione } = useApp()
   const server = sessione?.server || ''
   const uid = sessione?.utente.uid || 0
@@ -38,9 +41,9 @@ export default function SchermataFatturazione() {
   })
   const [testo, setTesto] = useState('')
   const [cercato, setCercato] = useState('')
-  const [lista, setLista] = useState<Fattura[] | null>(() => leggi<Fattura[]>(server, uid, `fatturazione-${filtro}`))
+  const [lista, setLista] = useState<Fattura[] | null>(() => (cliente ? null : leggi<Fattura[]>(server, uid, `fatturazione-${filtro}`)))
   const [numeri, setNumeri] = useState<Partial<Record<Filtro, number>>>({})
-  const [somme, setSomme] = useState<Riepilogo | null>(() => leggi<Riepilogo>(server, uid, 'fatturazione-riepilogo'))
+  const [somme, setSomme] = useState<Riepilogo | null>(() => (cliente ? null : leggi<Riepilogo>(server, uid, 'fatturazione-riepilogo')))
   const [errore, setErrore] = useState('')
   const [ricarica, setRicarica] = useState(false)
   const richiesta = useRef(0)
@@ -51,6 +54,15 @@ export default function SchermataFatturazione() {
     }
     const n = ++richiesta.current
     try {
+      if (cliente) {
+        const [r, tot] = await Promise.all([fattureCliente(server, cliente), riepilogo(server, cliente).catch(() => null)])
+        if (n === richiesta.current) {
+          setLista(r)
+          setSomme(tot)
+          setErrore('')
+        }
+        return
+      }
       const [r, conti, tot] = await Promise.all([
         fatture(server, filtro, testo),
         testo ? Promise.resolve(null) : conteggi(server),
@@ -76,7 +88,7 @@ export default function SchermataFatturazione() {
         setErrore(e instanceof Error ? e.message : String(e))
       }
     }
-  }, [server, uid, filtro, testo])
+  }, [server, uid, filtro, testo, cliente])
 
   useFocusEffect(
     useCallback(() => {
@@ -113,11 +125,12 @@ export default function SchermataFatturazione() {
   return (
     <SafeAreaView style={[s.pagina, { backgroundColor: c.sfondo }]} edges={['top', 'left', 'right']}>
       <Testata
-        titolo={t('fatturazione.titolo')}
-        sottotitolo={lista ? [tn('fatturazione.conta', lista.length), totale && unaValuta ? importo(totale, valuta) : ''].filter(Boolean).join(' · ') : undefined}
-        destra={<MenuAzioni etichetta={t('fatturazione.menu')} voci={[{ icona: 'card-outline', testo: t('fatturazione.pagamenti'), onPress: () => router.push('/fatturazione/pagamenti') }]} />}
+        titolo={cliente && param.clienteNome ? t('schede.perCliente', { nome: param.clienteNome }) : t('fatturazione.titolo')}
+        sottotitolo={lista ? [tn('fatturazione.conta', lista.length), !cliente && totale && unaValuta ? importo(totale, valuta) : ''].filter(Boolean).join(' · ') : undefined}
+        destra={cliente ? undefined : <MenuAzioni etichetta={t('fatturazione.menu')} voci={[{ icona: 'card-outline', testo: t('fatturazione.pagamenti'), onPress: () => router.push('/fatturazione/pagamenti') }]} />}
       />
 
+      {cliente ? null : (
       <View style={[s.cerca, { backgroundColor: c.superficie, borderColor: c.bordo }]}>
         <Ionicons name="search" size={18} color={c.testo3} />
         <TextInput
@@ -131,11 +144,13 @@ export default function SchermataFatturazione() {
           clearButtonMode="while-editing"
         />
       </View>
+      )}
 
       {somme && !cercato ? (
         <View style={s.somme}>
           <Pressable
             onPress={() => cambia('incassare')}
+            disabled={!!cliente}
             style={({ pressed }) => [s.somma, { backgroundColor: pressed ? c.superficie2 : c.superficie, borderColor: c.bordo }]}
             accessibilityRole="button"
           >
@@ -148,6 +163,7 @@ export default function SchermataFatturazione() {
           </Pressable>
           <Pressable
             onPress={() => cambia('scadute')}
+            disabled={!!cliente}
             style={({ pressed }) => [s.somma, { backgroundColor: pressed ? c.superficie2 : c.superficie, borderColor: c.bordo }]}
             accessibilityRole="button"
           >
@@ -161,6 +177,7 @@ export default function SchermataFatturazione() {
         </View>
       ) : null}
 
+      {cliente ? null : (
       <View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.schede}>
           {FILTRI.map((f) => {
@@ -187,6 +204,7 @@ export default function SchermataFatturazione() {
           })}
         </ScrollView>
       </View>
+      )}
 
       {errore && !lista ? (
         <Text style={[s.errore, { color: c.rosso }]}>{errore}</Text>
@@ -203,7 +221,7 @@ export default function SchermataFatturazione() {
             testo ? (
               <StatoVuoto icona="search" titolo={t('fatturazione.nessunRisultato')} />
             ) : (
-              <StatoVuoto icona="receipt-outline" titolo={t(`fatturazione.vuoto.${filtro}`)} />
+              <StatoVuoto icona="receipt-outline" titolo={t(`fatturazione.vuoto.${cliente ? 'tutte' : filtro}`)} />
             )
           }
           renderItem={({ item }) => {

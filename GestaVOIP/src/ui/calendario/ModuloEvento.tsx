@@ -168,7 +168,7 @@ function Contatore({ valore, cambia, min = 1, max = 99 }: { valore: number; camb
 
 type Selettore = null | 'giornoInizio' | 'oraInizio' | 'giornoFine' | 'oraFine' | 'finoAl' | 'invitati' | 'organizzatore'
 
-export function ModuloEvento({ id, giorno }: { id: number | null; giorno?: string }) {
+export function ModuloEvento({ id, giorno, contatto, contattoNome = '' }: { id: number | null; giorno?: string; contatto?: number; contattoNome?: string }) {
   const c = useColori()
   const router = useRouter()
   const { sessione } = useApp()
@@ -195,7 +195,10 @@ export function ModuloEvento({ id, giorno }: { id: number | null; giorno?: strin
           tuttoIlGiorno: false,
           inizio,
           fine: new Date(inizio.getTime() + 3_600_000),
-          invitati: [{ id: io, nome, email: sessione?.utente.login || '', azienda: '' }],
+          invitati: [
+            { id: io, nome, email: sessione?.utente.login || '', azienda: '' },
+            ...(contatto && contatto !== io ? [{ id: contatto, nome: contattoNome, email: '', azienda: '' }] : []),
+          ],
           organizzatoreId: uid,
           luogo: '',
           // Come in Odoo con google_calendar: Google Meet di default.
@@ -248,7 +251,7 @@ export function ModuloEvento({ id, giorno }: { id: number | null; giorno?: strin
     return () => {
       valido = false
     }
-  }, [server, uid, id, giorno, sessione?.utente.name, sessione?.utente.login])
+  }, [server, uid, id, giorno, contatto, contattoNome, sessione?.utente.name, sessione?.utente.login])
 
   const titoloPagina = id === null ? t('calendario.nuovo') : t('calendario.modificaTitolo')
 

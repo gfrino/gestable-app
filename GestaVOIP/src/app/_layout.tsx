@@ -83,6 +83,7 @@ function Navigazione() {
           <Stack.Screen name="fp/[id]" />
           <Stack.Screen name="fp/allocazione/[id]" />
           <Stack.Screen name="calendario/[id]" />
+          <Stack.Screen name="calendario/contatto" />
           <Stack.Screen name="calendario/nuovo" options={{ presentation: 'modal' }} />
           <Stack.Screen name="calendario/modifica" options={{ presentation: 'modal' }} />
           <Stack.Screen name="contatti/[id]" />

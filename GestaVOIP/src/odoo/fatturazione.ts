@@ -209,6 +209,18 @@ export async function fatture(server: string, filtro: Filtro, testo = ''): Promi
   return righe.map(daRiga)
 }
 
+/** Fatture e note di credito di un cliente (e dei suoi contatti), dalla sua scheda: le piu' recenti prima. */
+export async function fattureCliente(server: string, cliente: Id): Promise<Fattura[]> {
+  const s = await struttura(server)
+  const righe = await callKw<Riga[]>(server, 'account.move', 'search_read', [], {
+    domain: [['move_type', 'in', ['out_invoice', 'out_refund']], ['partner_id', 'child_of', cliente]],
+    fields: presenti(s, CAMPI_ELENCO),
+    order: ordine('tutte'),
+    limit: 200,
+  })
+  return righe.map(daRiga)
+}
+
 /** Alcune fatture per id (es. quelle pagate da un pagamento), con i campi dell'elenco. */
 export async function fattureDaId(server: string, ids: Id[]): Promise<Fattura[]> {
   if (!ids.length) {
@@ -232,8 +244,9 @@ export type Riepilogo = { daIncassare: number; scaduto: number; valuta: string }
  * Quanto c'e' da incassare dai clienti e quanto e' gia' scaduto, nella valuta
  * dell'azienda (amount_residual_signed). Somma fatta sul telefono invece di
  * read_group, che cambia tra la 17 e la 19. Null se le aziende hanno valute diverse.
+ * Con `cliente` conta solo le sue fatture (e dei suoi contatti).
  */
-export async function riepilogo(server: string): Promise<Riepilogo | null> {
+export async function riepilogo(server: string, cliente?: Id): Promise<Riepilogo | null> {
   const s = await struttura(server)
   if (!s.fattura.has('amount_residual_signed') || !s.fattura.has('company_currency_id')) {
     return null
@@ -243,7 +256,7 @@ export async function riepilogo(server: string): Promise<Riepilogo | null> {
     'account.move',
     'search_read',
     [],
-    { domain: dominio('incassare', ''), fields: ['amount_residual_signed', 'invoice_date_due', 'company_currency_id'], limit: 5000 },
+    { domain: [...dominio('incassare', ''), ...(cliente ? [['partner_id', 'child_of', cliente]] : [])], fields: ['amount_residual_signed', 'invoice_date_due', 'company_currency_id'], limit: 5000 },
   )
   const valute = new Set(righe.map((r) => (r.company_currency_id ? r.company_currency_id[1] : '')))
   if (valute.size > 1) {

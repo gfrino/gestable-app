@@ -4,7 +4,7 @@
  */
 
 import Ionicons from '@expo/vector-icons/Ionicons'
-import { useRouter } from 'expo-router'
+import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
@@ -23,6 +23,7 @@ type Elenco = 'team' | 'categoria'
 export default function NuovoTicket() {
   const c = useColori()
   const router = useRouter()
+  const param = useLocalSearchParams<{ cliente?: string; clienteNome?: string }>()
   const { sessione } = useApp()
   const server = sessione?.server || ''
   const uid = sessione?.utente.uid || 0
@@ -30,7 +31,7 @@ export default function NuovoTicket() {
   const [st, setSt] = useState<Struttura | null>(null)
   const [titolo, setTitolo] = useState('')
   const [descrizione, setDescrizione] = useState('')
-  const [cliente, setCliente] = useState<Scelta | null>(null)
+  const [cliente, setCliente] = useState<Scelta | null>(() => (param.cliente ? { id: Number(param.cliente), nome: param.clienteNome || '' } : null))
   const [team, setTeam] = useState<Scelta | null>(null)
   const [categoria, setCategoria] = useState<Scelta | null>(null)
   const [assegnato, setAssegnato] = useState<Scelta | null>(() => (uid ? { id: uid, nome: sessione?.utente.name || '' } : null))

@@ -110,6 +110,9 @@ export const it = {
   'schede.creaVoce': 'Crea «{nome}»',
   'schede.opportunita': 'Opportunità',
   'schede.appuntamenti': 'Appuntamenti',
+  'schede.ticketAperti': 'Ticket aperti',
+  'schede.prossimi': 'Prossimi',
+  'schede.passati': 'Passati',
 }
 
 export const en: Record<keyof typeof it, string> = {
@@ -215,4 +218,7 @@ export const en: Record<keyof typeof it, string> = {
   'schede.creaVoce': 'Create “{nome}”',
   'schede.opportunita': 'Opportunities',
   'schede.appuntamenti': 'Meetings',
+  'schede.ticketAperti': 'Open tickets',
+  'schede.prossimi': 'Upcoming',
+  'schede.passati': 'Past',
 }

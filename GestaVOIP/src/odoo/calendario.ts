@@ -188,6 +188,23 @@ export async function eventi(server: string, uid: number, da: Date, a: Date, alt
   return righe.map(daRiga)
 }
 
+/**
+ * Gli appuntamenti di un contatto (e dei contatti della sua azienda), dalla sua
+ * scheda: i prossimi dal piu' vicino, i passati dal piu' recente.
+ */
+export async function eventiContatto(server: string, contatto: Id): Promise<{ prossimi: Evento[]; passati: Evento[] }> {
+  const ora = utc(new Date())
+  const leggi = (quando: unknown[], order: string) =>
+    callKw<Riga[]>(server, 'calendar.event', 'search_read', [], {
+      domain: [['partner_ids', 'child_of', contatto], quando],
+      fields: CAMPI,
+      order,
+      limit: 100,
+    })
+  const [prossimi, passati] = await Promise.all([leggi(['stop', '>=', ora], 'start asc'), leggi(['stop', '<', ora], 'start desc')])
+  return { prossimi: prossimi.map(daRiga), passati: passati.map(daRiga) }
+}
+
 /** Gli eventi del giorno, prima quelli di tutto il giorno, poi per ora. */
 export function delGiorno(lista: Evento[], giorno: Date): Evento[] {
   const chiave = giornoChiave(giorno)
