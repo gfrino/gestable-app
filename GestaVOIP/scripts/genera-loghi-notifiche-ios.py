@@ -2,9 +2,10 @@
 
 Uso: python3 scripts/genera-loghi-notifiche-ios.py <cartella con i PNG a fondo pieno, simbolo al centro>
 
-Ogni immagine e' una striscia trasparente 8:1 con in mezzo un quadrato dagli angoli tondi. iOS mostra a
-destra della notifica il quadrato centrale (ritaglio in NotificationService.swift): il margine
-trasparente fa sembrare il logo piu' piccolo dell'icona di GestABLE. Aperta, la striscia resta bassa.
+Ogni immagine e' una striscia trasparente 8:1 con a destra un quadrato dagli angoli tondi, che nella
+notifica aperta sta sotto l'ora. Nella notifica chiusa iOS mostra solo il riquadro del logo (ritaglio in
+NotificationService.swift, da cambiare insieme a CENTRO): il margine trasparente fa sembrare il logo piu'
+piccolo dell'icona di GestABLE.
 """
 
 import sys
@@ -13,6 +14,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 ALTEZZA, LARGHEZZA, LOGO, RAGGIO = 200, 1600, 140, 32
+CENTRO = 1476  # sotto l'ora
 USCITA = Path(__file__).resolve().parent.parent / 'modules/gestable-nativo/loghi/ios'
 
 maschera = Image.new('L', (LOGO * 4, LOGO * 4), 0)
@@ -26,5 +28,5 @@ for file in sorted(Path(sys.argv[1]).glob('modulo-*.png')):
     logo = fonte.crop((x, y, x + lato, y + lato)).resize((LOGO, LOGO), Image.LANCZOS)
     logo.putalpha(maschera)
     striscia = Image.new('RGBA', (LARGHEZZA, ALTEZZA), (0, 0, 0, 0))
-    striscia.paste(logo, ((LARGHEZZA - LOGO) // 2, (ALTEZZA - LOGO) // 2))
+    striscia.paste(logo, (CENTRO - LOGO // 2, (ALTEZZA - LOGO) // 2))
     striscia.save(USCITA / file.name, optimize=True)
