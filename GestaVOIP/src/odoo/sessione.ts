@@ -101,8 +101,9 @@ export async function dimenticaSessione(): Promise<void> {
 /**
  * Identificativo di questo telefono per il centralino.
  *
- * Una persona puo' avere il softphone sul Mac e sul telefono: ognuno ha la sua
- * identity Twilio, e squillano entrambi. Lo stesso valore va conservato fra
+ * Una persona puo' avere il softphone sul Mac e sul telefono, e squillano
+ * entrambi: il telefono si fa riconoscere con questo valore (device_id delle
+ * notifiche di chiamata, header X-VoipAI-Device su Asterisk). Lo stesso valore va conservato fra
  * un avvio e l'altro, altrimenti a ogni apertura il centralino vedrebbe un
  * telefono nuovo. Il server tiene solo lettere minuscole e cifre, massimo 24.
  */

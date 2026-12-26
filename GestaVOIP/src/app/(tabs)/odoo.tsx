@@ -10,6 +10,7 @@ import { t } from '../../i18n'
 import { conTelefono } from '../../odoo/sessione'
 import { useApp } from '../../voip/Contesto'
 import { telefono } from '../../voip/telefono'
+import { chiamaNumero } from '../../ui/chiama'
 import { useColori } from '../../ui/tema'
 import { VistaOdoo } from '../../ui/VistaOdoo'
 
@@ -42,7 +43,7 @@ export default function SchedaOdoo() {
           ? (numero) => {
               telefono.chiamaDaApp(numero).catch((e) => Alert.alert(t('schede.chiamataNonPartita'), e instanceof Error ? e.message : String(e)))
             }
-          : undefined
+          : (numero) => chiamaNumero(sessione, numero)
       }
     />
   )

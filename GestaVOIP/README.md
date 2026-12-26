@@ -3,9 +3,10 @@
 Softphone per iPhone e Android collegato a Odoo: il telefono dell'ufficio in tasca.
 
 Usa il modulo Odoo **VOIP AI** (`ai_telemarketing_twilio`, repo
-`gfrino/tw-ai-marketing-automation`, dalla versione 17.0.2.36.0 / 19.0.2.36.0) e
-Twilio Voice. E' lo stesso softphone che gira dentro Odoo e nell'app desktop:
-stesso centralino, stesso interno, stesse note sul contatto a fine chiamata.
+`gfrino/tw-ai-marketing-automation`, dalla versione 17.0.2.54.1) e, dalla 2.0,
+chiama in **SIP su Asterisk** (linea VoipTel): niente piu' Twilio nell'app.
+Specifica: `ai_telemarketing_twilio/docs/MOBILE_SIP.md` nel repo di VOIP AI.
+I numeri Twilio squillano solo sul Mac e nel browser.
 
 ## Cosa fa
 
@@ -69,7 +70,7 @@ Nella scheda **Odoo** la barra in alto di Odoo è nascosta: il pulsante a destra
 apre il pannello di Odoo (sottomenu dell'app e utente), e il tasto Odoo in
 basso porta sempre alla **home**, la griglia delle app con ricerca, presa dal
 menu di Odoo (`src/ui/odooIniettato.ts`, Odoo 17 e 19). Il softphone web di VOIP
-AI dentro l'app non si collega a Twilio: il telefono è l'app.
+AI dentro l'app non si collega al centralino: il telefono è l'app.
 
 Con il telefono:
 
@@ -84,9 +85,11 @@ Con il telefono:
   **Nome** apre la ricerca per nome o azienda con la tastiera del telefono.
 - **Chiamate in arrivo** dal centralino o sul numero diretto, anche con l'app
   chiusa e il telefono bloccato: squillo e schermata li fa il sistema
-  (CallKit su iPhone, notifica a tutto schermo su Android).
-- **In chiamata**: muto, tastierino (toni), vivavoce e Bluetooth, attesa,
-  trasferimento a un collega.
+  (CallKit su iPhone, notifica di chiamata a tutto schermo su Android).
+- **In chiamata**: muto, tastierino (toni), vivavoce e Bluetooth, attesa. Il
+  trasferimento si fa dal softphone di Odoo; gli interni dei colleghi non si
+  chiamano ancora dal telefono.
+- **Powered by VoipTel** con il logo dove si chiama (Tastierino, chiamata, Info).
 - **Recenti**: le proprie chiamate dal registro di Odoo, un tocco richiama.
 - **Impostazioni**: disponibile / non disponibile, ricezione delle chiamate del
   centralino, interno e numero diretto, uscita.
@@ -112,9 +115,21 @@ Il controllo protegge l'app pubblicata sugli store: chi ricompila il codice
 | Pezzo | Dove |
 |---|---|
 | Login | `/ai_telemarketing/mobile/info` (nome del database), poi il login standard `/web/session/authenticate`. La sessione e' il cookie di Odoo, gestito dal sistema. |
-| Token Twilio | `/ai_telemarketing/voice/token` con `platform` = `ios`/`android`: il server aggiunge la Push Credential |
-| Presenza | `/voice/availability` con `push: true`: il centralino fa squillare il telefono anche senza battito |
-| Fine chiamata, contatti, colleghi, trasferimento | le stesse route del softphone in Odoo |
+| Account SIP | `/ai_telemarketing/mobile/sip`: `ws_url`, `uri`, `username`, `password`, `outbound` (`sip: false` = telefono non attivo per l'utente). Password solo nel portachiavi, riletta a ogni avvio. |
+| Notifiche di chiamata | `/ai_telemarketing/mobile/call_device` con il token PushKit (iPhone, `apns_env`) o Expo (Android), a ogni avvio e quando cambia; `/call_device/remove` all'uscita o con «non disponibile» |
+| Chiamata in arrivo | notifica `voipai_call` → chiamata sullo schermo e registrazione SIP (header `X-VoipAI-Device`) → `/mobile/call_ready` → INVITE con `X-VoipAI-Log` = `call_id`. `voipai_cancel` la chiude (non se gia' risposta qui). |
+| Chiamata in uscita | `sip:<numero>@<host>` con `X-VoipAI-Res: <modello>,<id>` dalla scheda; il numero mostrato lo sceglie il server. Il registro lo chiude Asterisk. |
+| Contatti, colleghi, registro, risposta | le stesse route del softphone in Odoo (`/voice/answered`, `/voice/incoming_check`) |
+
+Pezzi del telefono (`src/voip/`): `sip.ts` (JsSIP su react-native-webrtc),
+`sistema.ts` (CallKit / ConnectionService con react-native-callkeep),
+`telefono.ts` (stato e flussi), `compitoChiamata.ts` (task Android delle
+notifiche), `avvioChiamate.tsx` (avvio senza schermata). Nativo:
+`plugins/chiamate-voip-ios.js` (PushKit + CallKit in Swift, anche ad app
+chiusa), `plugins/chiamate-android.js` (servizio di chiamata) e
+`modules/gestable-nativo/android` (notifica di chiamata a tutto schermo).
+Notifica e INVITE della stessa chiamata hanno la stessa UUID (SHA-256 del
+`call_id`), cosi' il sistema non mostra mai due chiamate.
 
 Codice: `src/odoo/` (Odoo), `src/voip/` (telefono e API), `src/app/` (schermate,
 Expo Router), `src/ui/` (tema e componenti).
@@ -123,41 +138,39 @@ Icone, splash e logo in `assets/` vengono dal logo GestABLE (originale in
 `DEVELOPMENT/GestABLE/Grafiche`, fuori da questo repo); i colori del tema in
 `src/ui/tema.ts` sono quelli del logo.
 
-Il telefono gestisce esplicitamente i tre guasti che fanno perdere chiamate:
-token che scade (rinnovo 5 minuti prima), rete che cade (si riprova con attese
-crescenti, senza arrendersi), telefono che si risveglia dopo ore (si
-ri-registra a ogni ritorno in primo piano).
+Il telefono gestisce esplicitamente i guasti che fanno perdere chiamate: rete
+che cade (si riprova con attese crescenti, senza arrendersi), telefono che si
+risveglia dopo ore (si ri-registra a ogni ritorno in primo piano), annullamento
+perso (si chiede a Odoo ogni 4 secondi se squilla ancora). In secondo piano
+senza chiamate il telefono si stacca da Asterisk: lo sveglia la notifica.
 
 ## Stack
 
 Expo SDK 57 (React Native 0.86, New Architecture), Expo Router, TypeScript,
-`@twilio/voice-react-native-sdk` 1.8.1 (con il suo plugin Expo), React Native
-Firebase 27 (le push Android passano da Firebase Cloud Messaging; Crashlytics per
-i crash).
-
-SDK 57 e non 58: il SDK Twilio Voice 1.8.1 e' verificato fino alla 57.
+JsSIP 3.14.2 (la stessa versione del softphone di Odoo), react-native-webrtc 155,
+react-native-callkeep 4.6, expo-notifications + expo-task-manager (notifiche di
+chiamata Android), React Native Firebase 27 solo per Crashlytics (e il
+`google-services.json` che serve a FCM su Android).
 
 ## Cosa serve prima di poter ricevere chiamate
 
 Nessuna di queste cose e' facoltativa per le chiamate in arrivo. Quelle in
 uscita funzionano anche senza.
 
-1. **Certificato VoIP Services di Apple** per `com.ticinoweb.gestavoip`, caricato
-   su Twilio come Push Credential di tipo APN.
-2. **Progetto Firebase** con le app iOS e Android `com.ticinoweb.gestavoip`:
-   `google-services.json` e `GoogleService-Info.plist` in questa cartella (sono
-   nel `.gitignore`), e la chiave dell'account di servizio FCM caricata su
-   Twilio come Push Credential di tipo FCM.
-3. In Odoo, menu **VOIP AI > Impostazioni**, scheda **Twilio**, riquadro **App GestaVOIP (telefono)**: i due
-   SID delle Push Credential (iniziano con `CR`).
-4. Il softphone abilitato sull'utente che accede.
+1. **Asterisk** collegato a VOIP AI e l'utente con una linea VoipTel nel
+   centralino (altrimenti `/mobile/sip` risponde `false` e l'app lo spiega nel Tastierino).
+2. **iPhone**: la chiave APNs (topic `com.ticinoweb.gestavoip.voip`) sul relay
+   delle notifiche (`tw_app_allowlist`): le notifiche VoIP partono da li'.
+3. **Android**: `google-services.json` del progetto Firebase in questa cartella
+   (nel `.gitignore`) e le credenziali FCM nel progetto Expo: il relay manda le
+   notifiche con il servizio push di Expo.
 
-Senza i file di Firebase l'app si compila lo stesso: mancano le push Android e
-i report dei crash.
+Senza `google-services.json` l'app si compila lo stesso: mancano le notifiche
+di chiamata su Android e i report dei crash.
 
 ## Costruirla
 
-Expo Go non basta: il SDK Twilio ha codice nativo e serve una development build.
+Expo Go non basta: WebRTC e CallKit hanno codice nativo e serve una development build.
 
 ```bash
 npm install
@@ -173,12 +186,14 @@ Due trappole della build locale:
   una copia fuori da iCloud, con un `npm install` fatto li':
 
   ```bash
-  rsync -a --exclude node_modules --exclude ios --exclude android --exclude .expo ./ ~/.cache/gestavoip-build/
+  rsync -a --exclude node_modules --exclude /ios --exclude /android --exclude .expo ./ ~/.cache/gestavoip-build/
   cd ~/.cache/gestavoip-build && npm install
   LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 GESTAVOIP_APS_ENV=development npx expo run:ios
   ```
 
   `LANG` serve a CocoaPods, che senza UTF-8 si ferma con un errore di codifica.
+  `/ios` e `/android` con la barra: senza, rsync salta anche le cartelle native
+  di `modules/gestable-nativo` e la build non trova il modulo.
 - **iOS 27 vuole le scene.** Un'app compilata con l'SDK di iOS 27 che non adotta
   `UIScene` viene chiusa all'avvio. Il modello nativo di Expo 57 non lo fa
   ancora: ci pensa `plugins/ciclo-scene-ios.js` (lo stesso `SceneDelegate` del

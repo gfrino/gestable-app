@@ -52,6 +52,10 @@ import { Testata } from '../../ui/Testata'
 import { raggio, spazio, useColori } from '../../ui/tema'
 import { CercaProdotti } from '../../ui/vendite/CercaProdotti'
 import { useApp } from '../../voip/Contesto'
+import { salvaFirma, statoIncasso, type StatoIncasso } from '../../odoo/incasso'
+import { Firma } from '../../ui/vendite/Firma'
+import { Incasso } from '../../ui/vendite/Incasso'
+import { PulsanteTapToPay } from '../../ui/vendite/PulsanteTapToPay'
 
 function errore(titolo: string, e: unknown) {
   Alert.alert(titolo, e instanceof Error ? e.message : String(e))
@@ -91,13 +95,20 @@ export default function SchedaOrdine() {
   const [testi, setTesti] = useState(false)
   const [riferimento, setRiferimento] = useState('')
   const [note, setNote] = useState('')
+  const [incasso, setIncasso] = useState<StatoIncasso | null>(null)
+  const [firma, setFirma] = useState(false)
+  const [carta, setCarta] = useState(false)
+  /** Dopo la firma si apre subito l'incasso, se era stato chiesto quello. */
+  const [poiIncassa, setPoiIncassa] = useState(false)
 
   const ricarica = useCallback(async () => {
     if (!server || !id) {
       return
     }
     try {
-      setOp(await dettaglio(server, id))
+      const [d, inc] = await Promise.all([dettaglio(server, id), statoIncasso(server, id).catch(() => null)])
+      setOp(d)
+      setIncasso(inc)
       setProblema('')
       setVersione((v) => v + 1)
     } catch (e) {
@@ -328,6 +339,54 @@ export default function SchedaOrdine() {
             </Text>
           </View>
 
+          {/* Firma e incasso con carta (tw_gestable_mobile 1.4.0 con Stripe attivo in Odoo) */}
+          {incasso?.enabled && op.stato === 'sale' && (incasso.due > 0 || incasso.payments.length > 0) ? (
+            <View style={[s.sezione, { backgroundColor: c.superficie, borderColor: c.bordo }]}>
+              <Pressable
+                onPress={preventivo ? () => setFirma(true) : undefined}
+                style={s.riga}
+                accessibilityRole={preventivo ? 'button' : undefined}
+              >
+                <Ionicons name={incasso.signed ? 'checkmark-circle' : 'create-outline'} size={24} color={incasso.signed ? c.verde : c.primario} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[s.valoreRiga, { color: c.testo }]} numberOfLines={1}>
+                    {incasso.signed ? t('firma.firmato') : t('firma.daFirmare')}
+                  </Text>
+                  <Text style={[s.piccolo, { color: c.testo2 }]} numberOfLines={1}>
+                    {incasso.signed ? t('firma.tocca') : t('firma.toccaPrima')}
+                  </Text>
+                </View>
+                {preventivo ? <Ionicons name="chevron-forward" size={18} color={c.testo3} /> : null}
+              </Pressable>
+              {incasso.payments.map((p) => (
+                <View key={p.id} style={s.riga}>
+                  <Ionicons name="card" size={22} color={c.verde} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[s.valoreRiga, { color: c.testo }]} numberOfLines={1}>
+                      {t('incasso.pagatoCon', { carta: p.card || t('incasso.carta') })}
+                      {p.test ? ' · TEST' : ''}
+                    </Text>
+                    <Text style={[s.piccolo, { color: c.testo2 }]} numberOfLines={1}>
+                      {p.user}
+                    </Text>
+                  </View>
+                  <Text style={[s.valoreRiga, { color: c.verde }]}>{importo(p.amount, incasso.currency)}</Text>
+                </View>
+              ))}
+              {incasso.due > 0 ? (
+                <>
+                  <View style={s.daIncassare}>
+                    <Text style={[s.piccolo, { color: c.testo2 }]}>{t('incasso.daIncassare')}</Text>
+                    <Text style={[s.importoIncasso, { color: c.testo }]} numberOfLines={1}>
+                      {importo(incasso.due, incasso.currency)}
+                    </Text>
+                  </View>
+                  <PulsanteTapToPay onPress={() => setCarta(true)} />
+                </>
+              ) : null}
+            </View>
+          ) : null}
+
           {/* Cliente */}
           <Sezione titolo={t('vendite.cliente')}>
             <Pressable onPress={modificabile ? () => setPersone('cliente') : undefined} disabled={!modificabile} style={s.riga} accessibilityRole={modificabile ? 'button' : 'text'}>
@@ -510,6 +569,41 @@ export default function SchedaOrdine() {
       </KeyboardAvoidingView>
 
       {/* Fogli */}
+      {incasso ? (
+        <>
+          <Firma
+            aperto={firma}
+            nomeCliente={op.cliente}
+            chiudi={() => {
+              setFirma(false)
+              setPoiIncassa(false)
+            }}
+            firmato={async (png, nome) => {
+              try {
+                await salvaFirma(server, op.id, png, nome)
+              } catch (e) {
+                errore(t('vendite.nonSalvato'), e)
+                return
+              }
+              setFirma(false)
+              await ricarica()
+              if (poiIncassa) {
+                setPoiIncassa(false)
+                setTimeout(() => setCarta(true), 450)
+              }
+            }}
+          />
+          <Incasso
+            aperto={carta}
+            chiudi={() => setCarta(false)}
+            pagato={() => void ricarica()}
+            server={server}
+            ordine={op.id}
+            nomeOrdine={op.nome}
+            stato={incasso}
+          />
+        </>
+      ) : null}
       <CercaPersone
         aperto={persone !== null}
         server={server}
@@ -638,6 +732,8 @@ function Azione({ icona, testo, onPress }: { icona: keyof typeof Ionicons.glyphM
 }
 
 const s = StyleSheet.create({
+  daIncassare: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginTop: spazio.s },
+  importoIncasso: { fontSize: 24, fontWeight: '700', fontVariant: ['tabular-nums'] },
   pagina: { flex: 1 },
   tasto: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   problema: { fontSize: 15, textAlign: 'center', marginTop: spazio.xl, paddingHorizontal: spazio.xl },

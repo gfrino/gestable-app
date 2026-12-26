@@ -1,0 +1,45 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.ticinoweb.gestable'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.gestablenativo"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+  // Loghi dei moduli nelle notifiche (NotificheConLogo.kt), gli stessi moduli di iOS.
+  sourceSets {
+    main {
+      assets.srcDirs += ['../loghi']
+    }
+  }
+  androidResources {
+    ignoreAssetsPattern '!ios'
+  }
+}
+
+dependencies {
+  // VoiceConnectionService: «Rifiuta» dalla notifica chiude la chiamata anche senza JavaScript,
+  // e durante la chiamata il servizio in primo piano aggiunge il microfono.
+  implementation project(':react-native-callkeep')
+  // NotificheConLogo: estende il servizio Firebase di expo-notifications.
+  // Expo lo usa gia' compilato (AAR nel suo pacchetto); dai sorgenti solo se e' configurato cosi'.
+  def notifiche = findProject(':expo-notifications')
+  if (notifiche != null) {
+    implementation notifiche
+  } else {
+    def pacchetto = new File(['node', '--print', "require.resolve('expo-notifications/package.json')"].execute(null, rootDir).text.trim())
+    implementation "host.exp.exponent:expo.modules.notifications:${new groovy.json.JsonSlurper().parse(pacchetto).version}"
+  }
+  implementation 'com.google.firebase:firebase-messaging:25.0.1'
+  implementation 'androidx.core:core-ktx:1.13.1'
+  // Spese: scanner di documenti e lettura del testo degli scontrini (ML Kit dei Google Play services).
+  implementation 'com.google.android.gms:play-services-mlkit-document-scanner:16.0.0'
+  implementation 'com.google.android.gms:play-services-mlkit-text-recognition:19.0.1'
+  implementation 'androidx.exifinterface:exifinterface:1.3.7'
+}

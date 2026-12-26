@@ -72,3 +72,84 @@ export function quandoBreve(d: Date | null): string {
   }
   return d.toLocaleDateString(loc(), { day: '2-digit', month: '2-digit' })
 }
+
+/** Minuscole e senza accenti, lettera per lettera: la lunghezza resta quella del testo. */
+function piatto(testo: string): string {
+  let r = ''
+  for (const ch of testo) {
+    const p = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    r += p.length === ch.length ? p : ch
+  }
+  return r
+}
+
+/**
+ * Le parole di una ricerca. Apostrofi e virgolette dividono: l'iPhone scrive
+ * «l’altro», nel messaggio puo' esserci «l'altro».
+ */
+export function paroleCercate(testo: string): string[] {
+  return testo.split(/[\s'’‘`´"“”«»]+/).filter(Boolean)
+}
+
+/** Ci sono tutte le parole, in qualunque ordine, senza badare a maiuscole e accenti. */
+export function contieneParole(testo: string, parole: string[]): boolean {
+  const dove = piatto(testo)
+  return parole.every((p) => dove.includes(piatto(p)))
+}
+
+export type Pezzo = { testo: string; trovato: boolean }
+
+/** Una riga del messaggio attorno alla prima parola trovata, a pezzi per metterla in grassetto. */
+export function brano(testo: string, parole: string[]): Pezzo[] {
+  const riga = testo.replace(/\s+/g, ' ').trim()
+  const dove = piatto(riga)
+  // Le parole di una lettera (la «l» di «l'altro») non si evidenziano.
+  const cerca = parole.map(piatto).filter((p) => p.length > 1)
+  const zone: [number, number][] = []
+  for (const p of cerca) {
+    for (let i = dove.indexOf(p); i >= 0; i = dove.indexOf(p, i + p.length)) {
+      zone.push([i, i + p.length])
+    }
+  }
+  zone.sort((a, b) => a[0] - b[0])
+  let inizio = 0
+  if (zone.length && zone[0][0] > 40) {
+    // Si comincia da una parola intera, poco prima di quella trovata.
+    const spazio = riga.indexOf(' ', zone[0][0] - 30)
+    inizio = spazio >= 0 && spazio < zone[0][0] ? spazio + 1 : zone[0][0]
+  }
+  const pezzi: Pezzo[] = inizio ? [{ testo: '…', trovato: false }] : []
+  let qui = inizio
+  for (const [a, b] of zone) {
+    if (b <= qui) {
+      continue
+    }
+    if (a > qui) {
+      pezzi.push({ testo: riga.slice(qui, a), trovato: false })
+    }
+    pezzi.push({ testo: riga.slice(Math.max(a, qui), b), trovato: true })
+    qui = b
+  }
+  if (qui < riga.length) {
+    pezzi.push({ testo: riga.slice(qui, qui + 300), trovato: false })
+  }
+  return pezzi
+}
+
+/**
+ * La posizione in un messaggio che non contiene altro: quella mandata da
+ * GestABLE (collegamento alla mappa) o ricevuta da WhatsApp («Lat: …, Lng: …»).
+ */
+export function posizioneDaHtml(html: string | false | null | undefined): { lat: number; lng: number; nome: string } | null {
+  const testo = testoDaHtml(html)
+  if (!testo.startsWith('📍') || testo.length > 600) {
+    return null
+  }
+  const m =
+    /^📍[^\n]{0,80}\s+https:\/\/maps\.google\.com\/\?q=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/.exec(testo) ||
+    /Lat: (-?\d+(?:\.\d+)?), Lng: (-?\d+(?:\.\d+)?)/.exec(testo)
+  if (!m) {
+    return null
+  }
+  return { lat: Number(m[1]), lng: Number(m[2]), nome: /^Name: (.+)$/m.exec(testo)?.[1] || '' }
+}

@@ -35,13 +35,19 @@ export const APP = {
   fatturazione: 'account.menu_finance',
   /** FP - Financial Planning (modulo ticinoWEB tw_financial_planning). */
   fp: 'tw_financial_planning.menu_financial_planning_root',
+  /** VOIP AI (modulo ticinoWEB ai_telemarketing_twilio): centralino e assistente AI. */
+  voipai: 'ai_telemarketing_twilio.ai_telemarketing_menu_root',
   /**
    * Presenze (hr_attendance): la radice del menu la vede solo chi gestisce le
    * presenze; il dipendente timbra senza menu (vedi odoo/presenze.ts).
    */
   presenze: 'hr_attendance.menu_hr_attendance_root',
+  /** WhatsApp (open_whatsapp_connector): le chat si leggono e si scrivono in Messaggi. */
+  whatsapp: 'open_whatsapp_connector.menu_owa_root',
   /** Passwords (odoo_password_manager di faOtools). */
   passwords: 'odoo_password_manager.menu_password_manager_main',
+  /** Progetti (project): la radice del menu, uguale dalla 17 alla 20. */
+  progetti: 'project.menu_main_pm',
 } as const
 
 /** C'e' l'Helpdesk (uno dei due) tra le app di questo utente? */
@@ -65,8 +71,11 @@ export const APP_NATIVE: readonly string[] = [
   APP.fatturazione,
   APP.fp,
   APP.presenze,
+  APP.voipai,
+  APP.whatsapp,
   APP.passwords,
-  // Le Spese sono native solo dove c'e' lo scanner (build 1.2+ su iPhone).
+  APP.progetti,
+  // Le Spese sono native solo dove c'e' lo scanner (iPhone 1.2+, Android 2.2.0+).
   ...(spesePossibili ? [APP.spese] : []),
 ]
 

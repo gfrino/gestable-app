@@ -1,7 +1,7 @@
 /**
  * Scheda di un contatto con tutto quello che c'e' in Odoo: azioni rapide
  * (chiama, messaggio, email, mappa), i numeri delle app collegate
- * (opportunita', vendite, appuntamenti, fatturato), recapiti e indirizzo,
+ * (fatturato, opportunita', vendite, appuntamenti, ticket), recapiti e indirizzo,
  * etichette, dati fiscali, vendite e acquisti, conti bancari, contatti e
  * indirizzi dell'azienda (anche nuovi), note interne, attivita' e
  * conversazione (il chatter). La matita apre la modifica di tutti i campi;
@@ -14,9 +14,11 @@ import { useCallback, useState, type ReactNode } from 'react'
 import { Alert, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { t } from '../../i18n'
-import { APP, menuSalvato } from '../../odoo/capacita'
-import { creaFiglio, nomeScelta, schedaCompleta, type Completa } from '../../odoo/contatti'
-import { percorsoRecord, urlAvatar } from '../../odoo/lavoro'
+import { APP, conHelpdesk, menuSalvato } from '../../odoo/capacita'
+import { creaFiglio, nomeScelta, opzioniCampo, salvaContatto, schedaCompleta, type Completa } from '../../odoo/contatti'
+import { riepilogo, type Riepilogo } from '../../odoo/fatturazione'
+import { apertiCliente } from '../../odoo/helpdesk'
+import { apriWhatsappContatto, percorsoRecord, urlAvatar } from '../../odoo/lavoro'
 import { segui } from '../../odoo/registro'
 import { AttivitaRecord } from '../../ui/AttivitaRecord'
 import { Avatar } from '../../ui/Avatar'
@@ -25,11 +27,12 @@ import { chiamaNumero } from '../../ui/chiama'
 import { inviaOdoo, rottaOdoo } from '../../ui/comandiOdoo'
 import { apriMappa } from '../../ui/mappa'
 import { Collegamenti, soloLink, trovaCollegamenti } from '../../ui/contatti/Collegamenti'
+import { PulsantiApp, type PulsanteApp } from '../../ui/contatti/PulsantiApp'
 import { ModuloContatto } from '../../ui/contatti/ModuloContatto'
 import { Foglio } from '../../ui/Foglio'
-import { importo } from '../../ui/formatoVendite'
 import { Pulsante } from '../../ui/Pulsante'
 import { Registro } from '../../ui/Registro'
+import { SceltaRicerca, type Opzione } from '../../ui/SceltaRicerca'
 import { Testata } from '../../ui/Testata'
 import { raggio, spazio, useColori } from '../../ui/tema'
 import { useApp } from '../../voip/Contesto'
@@ -51,6 +54,10 @@ export default function SchedaContattoSchermata() {
   const [tipoFiglio, setTipoFiglio] = useState('contact')
   const [nomeFiglio, setNomeFiglio] = useState('')
   const [occupato, setOccupato] = useState(false)
+  const [collega, setCollega] = useState(false)
+  // Arrivano dopo la scheda, per non farla aspettare.
+  const [aperto, setAperto] = useState<Riepilogo | null>(null)
+  const [ticket, setTicket] = useState<number | null>(null)
   const menu = menuSalvato(server, uid)
 
   const carica = useCallback(async () => {
@@ -59,13 +66,19 @@ export default function SchedaContattoSchermata() {
       if (r) {
         setK(r)
         setVersione((v) => v + 1)
+        if (r.contatori.fatturato) {
+          riepilogo(server, r.id).then(setAperto).catch(() => undefined)
+        }
+        if (conHelpdesk(menuSalvato(server, uid))) {
+          apertiCliente(server, r.id).then(setTicket).catch(() => undefined)
+        }
       } else {
         setErrore(t('schede.contattoNonTrovato'))
       }
     } catch (e) {
       setErrore(e instanceof Error ? e.message : String(e))
     }
-  }, [server, id])
+  }, [server, uid, id])
 
   useFocusEffect(
     useCallback(() => {
@@ -95,6 +108,19 @@ export default function SchedaContattoSchermata() {
       await segui(server, uid, MODELLO, k.id, nuovo)
     } catch (e) {
       setK({ ...k })
+      Alert.alert(t('schede.contattoNonSalvato'), e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  async function collegaAzienda(o: Opzione | null) {
+    setCollega(false)
+    if (!k || !o) {
+      return
+    }
+    try {
+      await salvaContatto(server, k.id, { parent_id: { id: o.id, nome: o.nome } })
+      await carica()
+    } catch (e) {
       Alert.alert(t('schede.contattoNonSalvato'), e instanceof Error ? e.message : String(e))
     }
   }
@@ -139,25 +165,55 @@ export default function SchedaContattoSchermata() {
   const collegamenti = trovaCollegamenti(v.website, [v.function, v.ref, v.comment, ...k.social])
   const funzione = soloLink(v.function) ? '' : v.function
   const mappa = () => void apriMappa(indirizzoUnaRiga)
+  const sms = () => apri(`sms:${numero.replace(/\s+/g, '')}`)
+
+  // Con WhatsApp in Odoo si sceglie: la chat WhatsApp in GestABLE (resta in Odoo) o un SMS.
+  function scegliMessaggio() {
+    if (!menu?.has(APP.whatsapp) || !k) {
+      sms()
+      return
+    }
+    const id = k.id
+    Alert.alert(v.name, undefined, [
+      {
+        text: t('lavoro.whatsapp.apri'),
+        onPress: () => {
+          apriWhatsappContatto(server, id)
+            .then((canale) =>
+              router.push({ pathname: '/messaggi/[id]', params: { id: String(canale), tipo: 'whatsapp', nome: v.name } }),
+            )
+            .catch((e: unknown) => Alert.alert(t('lavoro.whatsapp.nonAperta'), e instanceof Error ? e.message : String(e)))
+        },
+      },
+      { text: 'SMS', onPress: sms },
+      { text: t('comune.annulla'), style: 'cancel' },
+    ])
+  }
 
   const azioni = [
     { icona: 'call' as const, testo: t('schede.chiama'), attiva: !!numero, fai: () => chiamaNumero(sessione, numero, v.name) },
-    { icona: 'chatbubble' as const, testo: t('schede.messaggio'), attiva: !!numero, fai: () => apri(`sms:${numero.replace(/\s+/g, '')}`) },
+    { icona: 'chatbubble' as const, testo: t('schede.messaggio'), attiva: !!numero, fai: scegliMessaggio },
     { icona: 'mail' as const, testo: t('schede.email'), attiva: !!v.email, fai: () => apri(`mailto:${v.email}`) },
     { icona: 'navigate' as const, testo: t('schede.mappa'), attiva: !!indirizzoUnaRiga, fai: mappa },
   ]
 
-  // I numeri delle app collegate, come i pulsanti in alto nel modulo di Odoo.
-  const contatori = [
-    k.contatori.opportunita !== null && menu?.has(APP.crm) !== false
-      ? { chiave: 'crm', icona: 'trending-up' as const, testo: t('schede.opportunita'), valore: String(k.contatori.opportunita), apri: () => router.push({ pathname: '/crm', params: { cliente: String(k.id), clienteNome: v.name } }) }
-      : null,
-    k.contatori.vendite !== null && menu?.has(APP.vendite) !== false
-      ? { chiave: 'vendite', icona: 'document-text' as const, testo: t('vendite.app'), valore: String(k.contatori.vendite), apri: () => router.push({ pathname: '/vendite', params: { cliente: String(k.id), clienteNome: v.name } }) }
-      : null,
-    k.contatori.appuntamenti !== null ? { chiave: 'cal', icona: 'calendar' as const, testo: t('schede.appuntamenti'), valore: String(k.contatori.appuntamenti), apri: undefined } : null,
-    k.contatori.fatturato ? { chiave: 'fatt', icona: 'cash' as const, testo: t('schede.fatturato'), valore: importo(k.contatori.fatturato.importo, k.contatori.fatturato.valuta), apri: undefined } : null,
-  ].filter((x): x is NonNullable<typeof x> => !!x)
+  // Le app collegate, come i pulsanti in alto nel modulo di Odoo.
+  const diCliente = { cliente: String(k.id), clienteNome: v.name }
+  const numeri = k.contatori
+  const { fatturato } = numeri
+  const pulsanti: PulsanteApp[] = []
+  if (numeri.opportunita !== null && menu?.has(APP.crm) !== false) {
+    pulsanti.push({ chiave: 'crm', icona: 'trending-up', testo: t('schede.opportunita'), valore: numeri.opportunita, apri: () => router.push({ pathname: '/crm', params: diCliente }) })
+  }
+  if (numeri.vendite !== null && menu?.has(APP.vendite) !== false) {
+    pulsanti.push({ chiave: 'vendite', icona: 'document-text', testo: t('vendite.app'), valore: numeri.vendite, apri: () => router.push({ pathname: '/vendite', params: diCliente }) })
+  }
+  if (numeri.appuntamenti !== null) {
+    pulsanti.push({ chiave: 'cal', icona: 'calendar', testo: t('schede.appuntamenti'), valore: numeri.appuntamenti, apri: () => router.push({ pathname: '/calendario/contatto', params: { contatto: String(k.id), contattoNome: v.name } }) })
+  }
+  if (ticket !== null) {
+    pulsanti.push({ chiave: 'ticket', icona: 'help-buoy', testo: t('schede.ticketAperti'), valore: ticket, apri: () => router.push({ pathname: '/helpdesk', params: diCliente }) })
+  }
 
   const voce = (icona: keyof typeof Ionicons.glyphMap, etichetta: string, valore: string, onPress?: () => void) =>
     valore ? (
@@ -215,23 +271,39 @@ export default function SchedaContattoSchermata() {
                 {[v.title?.nome, funzione].filter(Boolean).join(' · ')}
               </Text>
             ) : null}
-            {v.parent_id ? (
-              <Pressable
-                onPress={() => router.push({ pathname: '/contatti/[id]', params: { id: String(v.parent_id?.id) } })}
-                style={[s.azienda, { backgroundColor: c.primarioTenue }]}
-                accessibilityRole="link"
-              >
-                <Ionicons name="business" size={14} color={c.primario} />
-                <Text style={[s.aziendaTesto, { color: c.primario }]} numberOfLines={1}>
-                  {v.parent_id.nome}
-                </Text>
-              </Pressable>
-            ) : null}
             {v.parent_id && v.type && v.type !== 'contact' ? (
               <Text style={[s.funzione, { color: c.testo3 }]}>{nomeScelta(k.campi.type, v.type)}</Text>
             ) : null}
           </View>
         </View>
+
+        {/* L'azienda del contatto, da aprire; se manca si collega da qui. */}
+        {v.parent_id ? (
+          <Pressable
+            onPress={() => router.push({ pathname: '/contatti/[id]', params: { id: String(v.parent_id?.id) } })}
+            style={({ pressed }) => [s.azienda, { backgroundColor: pressed ? c.superficie2 : c.superficie, borderColor: c.bordo }]}
+            accessibilityRole="button"
+            accessibilityLabel={`${t('schede.azienda')}, ${v.parent_id.nome}`}
+          >
+            <Avatar url={urlAvatar(server, MODELLO, v.parent_id.id)} nome={v.parent_id.nome} icona="business" logo lato={40} />
+            <View style={{ flex: 1 }}>
+              <Text style={[s.aziendaEtichetta, { color: c.testo3 }]}>{t('schede.azienda')}</Text>
+              <Text style={[s.aziendaNome, { color: c.testo }]} numberOfLines={1}>
+                {v.parent_id.nome}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={c.testo3} />
+          </Pressable>
+        ) : !azienda && ha('parent_id') ? (
+          <Pressable
+            onPress={() => setCollega(true)}
+            style={({ pressed }) => [s.collega, { backgroundColor: pressed ? c.superficie2 : 'transparent', borderColor: c.testo3 }]}
+            accessibilityRole="button"
+          >
+            <Ionicons name="business-outline" size={18} color={c.primario} />
+            <Text style={[s.collegaTesto, { color: c.primario }]}>{t('schede.collegaAzienda')}</Text>
+          </Pressable>
+        ) : null}
 
         <View style={s.azioni}>
           {azioni.map((a) => (
@@ -251,27 +323,11 @@ export default function SchedaContattoSchermata() {
           ))}
         </View>
 
-        {contatori.length ? (
-          <View style={s.contatori}>
-            {contatori.map((x) => (
-              <Pressable
-                key={x.chiave}
-                onPress={x.apri}
-                disabled={!x.apri}
-                style={({ pressed }) => [s.contatore, { backgroundColor: pressed ? c.superficie2 : c.superficie, borderColor: c.bordo }]}
-                accessibilityRole={x.apri ? 'button' : 'text'}
-              >
-                <Ionicons name={x.icona} size={18} color={c.primario} />
-                <Text style={[s.contatoreValore, { color: c.testo }]} numberOfLines={1} adjustsFontSizeToFit>
-                  {x.valore}
-                </Text>
-                <Text style={[s.contatoreTesto, { color: c.testo2 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
-                  {x.testo}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-        ) : null}
+        <PulsantiApp
+          fatturato={fatturato ? { ...fatturato, apri: () => router.push({ pathname: '/fatturazione', params: diCliente }) } : null}
+          aperto={aperto}
+          pulsanti={pulsanti}
+        />
 
         <Scheda>
           {voce('phone-portrait-outline', nome('mobile'), v.mobile, () => chiamaNumero(sessione, v.mobile, v.name))}
@@ -368,6 +424,15 @@ export default function SchedaContattoSchermata() {
         <Pulsante testo={t('schede.apriInOdoo')} variante="tenue" icona="arrow-forward-circle" onPress={apriInOdoo} />
       </ScrollView>
 
+      <SceltaRicerca
+        aperto={collega}
+        titolo={t('schede.collegaAzienda')}
+        cerca={(q) => opzioniCampo(server, 'parent_id', q, {})}
+        scelti={[]}
+        chiudi={() => setCollega(false)}
+        scegli={(o) => void collegaAzienda(o)}
+      />
+
       <ModuloContatto
         key={modifica ? 'aperto' : 'chiuso'}
         aperto={modifica}
@@ -441,15 +506,14 @@ const s = StyleSheet.create({
   eroeTesto: { flex: 1, alignItems: 'flex-start', gap: 4 },
   nome: { fontSize: 26, fontWeight: '800', letterSpacing: -0.3, alignSelf: 'stretch', textAlign: 'left' },
   funzione: { fontSize: 15 },
-  azienda: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, maxWidth: '100%' },
-  aziendaTesto: { fontSize: 14, fontWeight: '700' },
+  azienda: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6, paddingHorizontal: spazio.m, borderRadius: raggio.l, borderWidth: 1 },
+  aziendaEtichetta: { fontSize: 10, fontWeight: '600' },
+  aziendaNome: { fontSize: 13, fontWeight: '600' },
+  collega: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spazio.s, minHeight: 44, borderRadius: raggio.l, borderWidth: 1, borderStyle: 'dashed' },
+  collegaTesto: { fontSize: 13, fontWeight: '600' },
   azioni: { flexDirection: 'row', gap: spazio.s },
   azione: { flex: 1, alignItems: 'center', gap: 4, paddingVertical: 12, borderRadius: raggio.l, borderWidth: 1 },
   azioneTesto: { fontSize: 12, fontWeight: '600' },
-  contatori: { flexDirection: 'row', gap: spazio.s },
-  contatore: { flex: 1, alignItems: 'center', gap: 2, paddingVertical: 10, paddingHorizontal: 4, borderRadius: raggio.l, borderWidth: 1 },
-  contatoreValore: { fontSize: 17, fontWeight: '800' },
-  contatoreTesto: { fontSize: 11, fontWeight: '600' },
   scheda: { borderWidth: 1, borderRadius: raggio.l, paddingVertical: spazio.xs, overflow: 'hidden' },
   schedaInterna: { padding: spazio.m, gap: spazio.s },
   titoloScheda: { fontSize: 13, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.4, paddingHorizontal: spazio.m, paddingTop: spazio.s, paddingBottom: 4 },

@@ -2,11 +2,12 @@
  * Messaggi: le chat e i canali di Discuss, e le notifiche (la posta in arrivo
  * di Odoo: menzioni e messaggi sui record che segui). Una notifica si apre
  * toccandola o si segna come letta scorrendola a sinistra, senza aprirla.
+ * Il campo in alto cerca nella vista aperta: chat e messaggi, o notifiche.
  */
 
-import { useFocusEffect, useRouter } from 'expo-router'
-import { useCallback, useState } from 'react'
-import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native'
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
+import { useCallback, useEffect, useState } from 'react'
+import { AppState, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { t } from '../../i18n'
 import {
@@ -18,7 +19,8 @@ import {
   type Conversazione,
   type Notifica,
 } from '../../odoo/lavoro'
-import { quandoBreve, testoDaHtml } from '../../odoo/testo'
+import { contieneParole, paroleCercate, quandoBreve, testoDaHtml } from '../../odoo/testo'
+import { cercaNotifiche, type FiltroChat } from '../../odoo/cercaMessaggi'
 import { Avatar } from '../../ui/Avatar'
 import { apriRecord } from '../../ui/apriRecord'
 import { useMenu } from '../../ui/MenuLaterale'
@@ -27,8 +29,15 @@ import { StatoVuoto } from '../../ui/StatoVuoto'
 import { Testata } from '../../ui/Testata'
 import { raggio, spazio, useColori } from '../../ui/tema'
 import { useApp } from '../../voip/Contesto'
+import { quandoArriva } from '../../notifiche/push'
 import { leggi, scrivi } from '../../odoo/archivio'
 import { Caricamento } from '../../ui/Caricamento'
+import { VERDE_WHATSAPP } from '../../ui/BadgeWhatsapp'
+import { CampoCerca } from '../../ui/messaggi/CampoCerca'
+import { RigaChat } from '../../ui/messaggi/RigaChat'
+import { RisultatiChat } from '../../ui/messaggi/RisultatiChat'
+import { APP, menuSalvato } from '../../odoo/capacita'
+import Ionicons from '@expo/vector-icons/Ionicons'
 
 type Vista = 'chat' | 'notifiche'
 
@@ -38,6 +47,18 @@ export default function Messaggi() {
   const { sessione } = useApp()
   const { aggiorna } = useMenu()
   const [vista, setVista] = useState<Vista>('chat')
+  // «/messaggi?filtro=whatsapp» (dall'app WhatsApp della scheda GestABLE) apre solo le chat WhatsApp.
+  const { filtro } = useLocalSearchParams<{ filtro?: string }>()
+  const [filtroChat, setFiltroChat] = useState<FiltroChat>(filtro === 'whatsapp' ? 'whatsapp' : 'tutte')
+  // La scheda resta montata: se si torna qui dall'app WhatsApp, il filtro si riaccende.
+  const [filtroVisto, setFiltroVisto] = useState(filtro)
+  if (filtro !== filtroVisto) {
+    setFiltroVisto(filtro)
+    if (filtro === 'whatsapp') {
+      setVista('chat')
+      setFiltroChat('whatsapp')
+    }
+  }
   const [copia] = useState(() =>
     leggi<{ chat: Conversazione[]; notifiche: Notifica[]; totale: number }>(sessione?.server, sessione?.utente.uid, 'messaggi'),
   )
@@ -46,6 +67,16 @@ export default function Messaggi() {
   const [totaleNotifiche, setTotaleNotifiche] = useState(copia?.totale || 0)
   const [errore, setErrore] = useState('')
   const [ricarica, setRicarica] = useState(false)
+  // La ricerca parte quando si smette di scrivere, da due lettere in su.
+  const [scritto, setScritto] = useState('')
+  const [cercato, setCercato] = useState('')
+  useEffect(() => {
+    const x = setTimeout(() => setCercato(scritto.trim()), scritto ? 350 : 0)
+    return () => clearTimeout(x)
+  }, [scritto])
+  const cerca = scritto.trim() && paroleCercate(cercato).join('').length >= 2 ? cercato : ''
+  // Le notifiche trovate in Odoo oltre a quelle gia' in lista (che sono solo le ultime).
+  const [trovate, setTrovate] = useState<{ testo: string; righe: Notifica[] } | null>(null)
   // Mentre si scorre una notifica a sinistra la lista non scorre in verticale.
   const [scorrendo, setScorrendo] = useState(false)
   const server = sessione?.server || ''
@@ -67,14 +98,39 @@ export default function Messaggi() {
     }
   }, [server, uid])
 
-  // Si aggiorna quando si torna qui e ogni 20 secondi mentre e' aperta.
+  // Si aggiorna quando si torna qui, ogni 20 secondi mentre e' aperta e subito quando
+  // arriva un messaggio, una chat si legge al computer o si torna nell'app.
   useFocusEffect(
     useCallback(() => {
       void carica()
       const timer = setInterval(() => void carica(), 20_000)
-      return () => clearInterval(timer)
+      const arrivo = quandoArriva(() => void carica())
+      const stato = AppState.addEventListener('change', (adesso) => {
+        if (adesso === 'active') {
+          void carica()
+        }
+      })
+      return () => {
+        clearInterval(timer)
+        arrivo()
+        stato.remove()
+      }
     }, [carica]),
   )
+
+  useEffect(() => {
+    if (vista !== 'notifiche' || !cerca || !server) {
+      return
+    }
+    let vivo = true
+    cercaNotifiche(server, cerca)
+      .then((righe) => vivo && setTrovate({ testo: cerca, righe }))
+      // Senza rete restano quelle trovate nella lista del telefono.
+      .catch(() => vivo && setTrovate({ testo: cerca, righe: [] }))
+    return () => {
+      vivo = false
+    }
+  }, [vista, cerca, server])
 
   async function tiraGiu() {
     setRicarica(true)
@@ -84,6 +140,7 @@ export default function Messaggi() {
 
   function letta(n: Notifica) {
     setNotifiche((l) => (l ? l.filter((x) => x.id !== n.id) : l))
+    setTrovate((l) => (l ? { ...l, righe: l.righe.filter((x) => x.id !== n.id) } : l))
     setTotaleNotifiche((x) => Math.max(0, x - 1))
     segnaNotificheLette(server, [n.id])
       .then(aggiorna)
@@ -108,13 +165,38 @@ export default function Messaggi() {
 
   // Come in Odoo 20: quante chat (a due o di gruppo, non silenziate) hanno qualcosa da leggere.
   const nonLettiChat = (chat || []).filter((x) => x.nonLetti > 0 && x.conta !== false).length
+  const conWhatsapp = (chat || []).some((x) => x.whatsapp)
+  const nonLettiWhatsapp = (chat || []).filter((x) => x.whatsapp && x.nonLetti > 0 && x.conta !== false).length
+  const nonLettiOdoo = (chat || []).filter((x) => !x.whatsapp && x.nonLetti > 0 && x.conta !== false).length
+  const chatVisibili =
+    chat && conWhatsapp && filtroChat !== 'tutte' ? chat.filter((x) => (filtroChat === 'whatsapp') === !!x.whatsapp) : chat
+  const inLista = notifiche || []
+  const diOdoo = trovate?.testo === cerca ? trovate.righe : null
+  const notificheVisibili = cerca
+    ? [
+        ...inLista.filter((n) => contieneParole(`${n.titolo} ${n.autore} ${testoDaHtml(n.testo)}`, paroleCercate(cerca))),
+        ...(diOdoo || []).filter((n) => !inLista.some((x) => x.id === n.id)),
+      ].sort((a, b) => b.id - a.id)
+    : notifiche
+  // Il + per scrivere a qualcuno su WhatsApp: con il modulo in Odoo o se ci sono gia' chat WhatsApp.
+  const puoWhatsapp = conWhatsapp || !!menuSalvato(server, uid)?.has(APP.whatsapp)
 
   return (
     <SafeAreaView style={[s.pagina, { backgroundColor: c.sfondo }]} edges={['top', 'left', 'right']}>
       <Testata
         titolo={t('lavoro.messaggi.titolo')}
         destra={
-          vista === 'notifiche' && notifiche?.length ? (
+          vista === 'chat' && puoWhatsapp ? (
+            <Pressable
+              onPress={() => router.push('/messaggi/whatsapp-nuovo')}
+              hitSlop={10}
+              style={({ pressed }) => [s.piu, { backgroundColor: VERDE_WHATSAPP, opacity: pressed ? 0.8 : 1 }]}
+              accessibilityRole="button"
+              accessibilityLabel={t('lavoro.whatsapp.nuovo')}
+            >
+              <Ionicons name="add" size={24} color="#FFFFFF" />
+            </Pressable>
+          ) : vista === 'notifiche' && notifiche?.length && !cerca ? (
             <Pressable onPress={tutteLette} hitSlop={10} style={s.azione} accessibilityRole="button">
               <Text style={[s.azioneTesto, { color: c.primario }]} numberOfLines={1}>
                 {t('lavoro.messaggi.tutteLette')}
@@ -145,68 +227,81 @@ export default function Messaggi() {
         })}
       </View>
 
+      <CampoCerca
+        testo={scritto}
+        cambia={setScritto}
+        segnaposto={vista === 'chat' ? t('lavoro.cerca.chat') : t('lavoro.cerca.notifiche')}
+      />
+
+      {vista === 'chat' && conWhatsapp ? (
+        <View style={s.filtri} accessibilityRole="tablist">
+          {(['tutte', 'odoo', 'whatsapp'] as FiltroChat[]).map((f) => {
+            const attivo = filtroChat === f
+            const wa = f === 'whatsapp'
+            const n = f === 'whatsapp' ? nonLettiWhatsapp : f === 'odoo' ? nonLettiOdoo : 0
+            return (
+              <Pressable
+                key={f}
+                onPress={() => setFiltroChat(f)}
+                style={({ pressed }) => [
+                  s.filtro,
+                  { backgroundColor: attivo ? (wa ? VERDE_WHATSAPP : c.primario) : c.superficie, opacity: pressed ? 0.8 : 1 },
+                ]}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: attivo }}
+              >
+                {wa ? <Ionicons name="logo-whatsapp" size={15} color={attivo ? '#FFFFFF' : VERDE_WHATSAPP} /> : null}
+                {f === 'odoo' ? <Ionicons name="chatbubbles" size={14} color={attivo ? '#FFFFFF' : c.primario} /> : null}
+                <Text style={[s.filtroTesto, { color: attivo ? '#FFFFFF' : c.testo2 }]} numberOfLines={1}>
+                  {wa ? t('lavoro.whatsapp.app') : f === 'odoo' ? t('lavoro.messaggi.odoo') : t('lavoro.messaggi.tutte')}
+                  {n ? ` · ${n}` : ''}
+                </Text>
+              </Pressable>
+            )
+          })}
+        </View>
+      ) : null}
+
       {errore && !chat ? (
         <Text style={[s.vuoto, { color: c.rosso }]}>{errore}</Text>
       ) : !chat || !notifiche ? (
         <Caricamento style={{ marginTop: spazio.xxl }} />
+      ) : vista === 'chat' && cerca ? (
+        <RisultatiChat
+          // Un'altra ricerca riparte da zero.
+          key={`${cerca}|${conWhatsapp ? filtroChat : 'tutte'}`}
+          testo={cerca}
+          filtro={conWhatsapp ? filtroChat : 'tutte'}
+          chat={chatVisibili || []}
+          server={server}
+          uid={uid}
+        />
       ) : vista === 'chat' ? (
         <FlatList
-          data={chat}
+          data={chatVisibili}
           keyExtractor={(x) => String(x.id)}
           refreshControl={<RefreshControl refreshing={ricarica} onRefresh={tiraGiu} tintColor={c.primario} />}
           ListEmptyComponent={
             <StatoVuoto icona="chatbubbles-outline" titolo={t('lavoro.messaggi.nessunaChat')} testo={t('lavoro.messaggi.nessunaChatTesto')} />
           }
-          renderItem={({ item }) => {
-            const anteprima = item.ultimo ? testoDaHtml(item.ultimo.testo).replace(/\s+/g, ' ') : ''
-            return (
-              <Pressable
-                onPress={() =>
-                  router.push({ pathname: '/messaggi/[id]', params: { id: String(item.id), nome: item.nome, tipo: item.tipo } })
-                }
-                style={({ pressed }) => [s.riga, { backgroundColor: pressed ? c.superficie : 'transparent' }]}
-              >
-                <Avatar
-                  url={item.partnerId ? urlAvatar(server, 'res.partner', item.partnerId) : undefined}
-                  nome={item.nome}
-                  icona={item.tipo === 'chat' ? undefined : 'people'}
-                  lato={50}
-                />
-                <View style={s.rigaCorpo}>
-                  <View style={s.rigaSopra}>
-                    <Text
-                      style={[s.rigaTitolo, { color: c.testo, fontWeight: item.nonLetti ? '800' : '600' }]}
-                      numberOfLines={1}
-                    >
-                      {item.tipo === 'chat' ? item.nome : `# ${item.nome}`}
-                    </Text>
-                    <Text style={[s.ora, { color: item.nonLetti ? c.primario : c.testo3 }]}>
-                      {quandoBreve(item.ultimo?.data || null)}
-                    </Text>
-                  </View>
-                  <View style={s.rigaSopra}>
-                    <Text style={[s.anteprima, { color: item.nonLetti ? c.testo : c.testo2 }]} numberOfLines={2}>
-                      {item.ultimo ? `${item.ultimo.mio ? `${t('lavoro.messaggi.tu')}: ` : item.tipo === 'chat' ? '' : `${item.ultimo.autore.split(' ')[0]}: `}${anteprima}` : ' '}
-                    </Text>
-                    {item.nonLetti ? (
-                      <View style={[s.badge, { backgroundColor: c.primario }]}>
-                        <Text style={[s.badgeTesto, { color: c.primarioTesto }]}>{item.nonLetti > 99 ? '99+' : item.nonLetti}</Text>
-                      </View>
-                    ) : null}
-                  </View>
-                </View>
-              </Pressable>
-            )
-          }}
+          renderItem={({ item }) => <RigaChat item={item} server={server} />}
         />
       ) : (
         <FlatList
-          data={notifiche}
+          data={notificheVisibili}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           keyExtractor={(x) => String(x.id)}
           scrollEnabled={!scorrendo}
           refreshControl={<RefreshControl refreshing={ricarica} onRefresh={tiraGiu} tintColor={c.primario} />}
           ListEmptyComponent={
-            <StatoVuoto icona="mail-open-outline" titolo={t('lavoro.messaggi.tuttoLetto')} testo={t('lavoro.messaggi.nessunaNotifica')} />
+            cerca && !diOdoo ? (
+              <Caricamento style={{ marginTop: spazio.xxl }} />
+            ) : cerca ? (
+              <StatoVuoto icona="search-outline" titolo={t('schede.nessunRisultato')} testo={t('lavoro.cerca.nienteNotifiche', { testo: cerca })} />
+            ) : (
+              <StatoVuoto icona="mail-open-outline" titolo={t('lavoro.messaggi.tuttoLetto')} testo={t('lavoro.messaggi.nessunaNotifica')} />
+            )
           }
           renderItem={({ item }) => (
             <RigaScorrevole
@@ -254,8 +349,10 @@ const s = StyleSheet.create({
   rigaSopra: { flexDirection: 'row', alignItems: 'center', gap: spazio.s },
   rigaTitolo: { flex: 1, fontSize: 16 },
   ora: { fontSize: 12, fontVariant: ['tabular-nums'] },
+  piu: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   anteprima: { flex: 1, fontSize: 14, lineHeight: 19 },
-  badge: { minWidth: 22, height: 22, borderRadius: 11, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' },
-  badgeTesto: { fontSize: 12, fontWeight: '800' },
+  filtri: { flexDirection: 'row', gap: spazio.s, paddingHorizontal: spazio.l, paddingTop: spazio.s, paddingBottom: spazio.s },
+  filtro: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 14, height: 32, borderRadius: 16 },
+  filtroTesto: { fontSize: 14, fontWeight: '700' },
   vuoto: { fontSize: 15, textAlign: 'center', marginTop: spazio.xl, paddingHorizontal: spazio.xl },
 })

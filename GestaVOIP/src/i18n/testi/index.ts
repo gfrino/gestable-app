@@ -16,14 +16,18 @@ import * as lavoro from './lavoro'
 import * as notifiche from './notifiche'
 import * as password from './password'
 import * as presenze from './presenze'
+import * as progetti from './progetti'
 import * as schede from './schede'
+import * as tap from './tap'
 import * as spese from './spese'
 import * as telefono from './telefono'
 import * as vendite from './vendite'
+import * as voipai from './voipai'
+import * as incasso from './incasso'
 
 type Dizionario = Record<string, string>
 
-const GRUPPI: { it: Dizionario; en: Dizionario }[] = [comune, accesso, schede, calendario, telefono, lavoro, spese, helpdesk, ferie, crm, vendite, fatturazione, fp, presenze, password, notifiche]
+const GRUPPI: { it: Dizionario; en: Dizionario }[] = [comune, accesso, schede, calendario, telefono, lavoro, spese, helpdesk, ferie, crm, vendite, incasso, tap, fatturazione, fp, presenze, voipai, password, progetti, notifiche]
 
 function unisci(lingua: 'it' | 'en'): Dizionario {
   return Object.assign({}, ...GRUPPI.map((g) => g[lingua]))

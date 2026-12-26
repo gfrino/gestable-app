@@ -12,16 +12,25 @@
 
 import { ed25519 } from '@noble/curves/ed25519'
 import * as SecureStore from 'expo-secure-store'
-import { t } from '../i18n'
+import { t, tn } from '../i18n'
 
 const URL_LISTA = 'https://ticinoweb.online/tw_app/allowlist'
+const URL_PROVA = 'https://ticinoweb.online/tw_app/gestable/trial'
 const CHIAVE_PUBBLICA = 'KJ4KGo4Gyb+817IWRbirytpVoYoiT4/JaPwPjTtHUZo='
 const APP = 'gestavoip'
 const CACHE = 'gestavoip.server_autorizzati'
 const TIMEOUT_MS = 8_000
 
 type Documento = { payload: string; signature: string }
-type Lista = { v: number; issued: number; expires: number; servers: { origin: string; apps: string[] }[] }
+/** until: ultimo giorno valido (AAAA-MM-GG) per prove e abbonamenti; trial: e' una prova gratuita. */
+type Voce = { origin: string; apps: string[]; until?: string; trial?: boolean }
+type Lista = { v: number; issued: number; expires: number; servers: Voce[] }
+
+/** La licenza di un server, per l'avviso della prova che sta per finire. */
+export type Licenza = { prova: boolean; fino: string | null }
+
+/** Esito della richiesta di prova: ok, gia' attivo, prova gia' usata, scaduto, indirizzo non valido, non e' un Odoo. */
+export type EsitoProva = 'ok' | 'active' | 'trial_used' | 'expired' | 'invalid' | 'not_odoo' | 'busy' | 'rete'
 
 export type Esito = 'autorizzato' | 'non-autorizzato' | 'non-verificabile'
 
@@ -96,6 +105,17 @@ async function listaValida(): Promise<Lista | null> {
   }
 }
 
+/** Oggi in AAAA-MM-GG, nel fuso del telefono. */
+function oggi(): string {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** La voce valida di questo server: c'e', ha l'app e non e' oltre la data della licenza. */
+function voceDi(lista: Lista, origine: string): Voce | undefined {
+  return lista.servers.find((s) => s.origin === origine && s.apps.includes(APP) && (!s.until || s.until >= oggi()))
+}
+
 /**
  * Questo server puo' usare GestaVOIP?
  *
@@ -113,7 +133,60 @@ export async function verificaServer(server: string): Promise<Esito> {
   if (!lista) {
     return 'non-verificabile'
   }
-  return lista.servers.some((s) => s.origin === origine && s.apps.includes(APP)) ? 'autorizzato' : 'non-autorizzato'
+  return voceDi(lista, origine) ? 'autorizzato' : 'non-autorizzato'
+}
+
+/** Prova o abbonamento e fino a quando, dall'ultima lista valida (senza scaricarla di nuovo). */
+export async function licenzaServer(server: string): Promise<Licenza | null> {
+  try {
+    const lista = leggi(JSON.parse((await SecureStore.getItemAsync(CACHE)) || 'null') as Documento | null)
+    const voce = lista ? voceDi(lista, origineDi(server)) : undefined
+    return voce ? { prova: !!voce.trial, fino: voce.until ?? null } : null
+  } catch {
+    return null
+  }
+}
+
+/** Apre la prova gratuita di 30 giorni per questo Odoo (una volta sola per indirizzo). */
+export async function chiediProva(server: string, email: string, lingua: string): Promise<EsitoProva> {
+  const controllo = new AbortController()
+  const timer = setTimeout(() => controllo.abort(), 20_000)
+  try {
+    const r = await fetch(URL_PROVA, {
+      method: 'POST',
+      signal: controllo.signal,
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ odoo: origineDi(server), email: email.trim(), lang: lingua }),
+    })
+    const dati = (await r.json()) as { status?: EsitoProva }
+    return dati.status ?? 'rete'
+  } catch {
+    return 'rete'
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+const CHIAVE_AVVISO = 'gestavoip.avviso_prova'
+
+/**
+ * Il testo dell'avviso della prova che finisce (ultimi 7 giorni), al massimo una volta al giorno.
+ * Niente prezzi ne' link d'acquisto nell'app: il cliente li riceve per email.
+ */
+export async function avvisoProva(server: string): Promise<string | null> {
+  const licenza = await licenzaServer(server)
+  if (!licenza?.prova || !licenza.fino) {
+    return null
+  }
+  const giorni = Math.round((Date.parse(`${licenza.fino}T00:00:00`) - Date.parse(`${oggi()}T00:00:00`)) / 86_400_000)
+  if (giorni > 7 || giorni < 0) {
+    return null
+  }
+  if ((await SecureStore.getItemAsync(CHIAVE_AVVISO).catch(() => null)) === oggi()) {
+    return null
+  }
+  await SecureStore.setItemAsync(CHIAVE_AVVISO, oggi()).catch(() => undefined)
+  return giorni === 0 ? t('accesso.provaFinisceOggi') : tn('accesso.provaFinisce', giorni)
 }
 
 /** Messaggi per l'utente, nella lingua dell'app al momento della chiamata. */

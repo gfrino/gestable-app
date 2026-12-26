@@ -31,8 +31,6 @@ export type Scheda = 'index' | 'recenti' | 'contatti' | 'calendario' | 'gestable
 export const SCHEDE: Scheda[] = ['index', 'recenti', 'contatti', 'calendario', 'gestable']
 export const MENU: Scheda[] = ['messaggi', 'attivita', 'spese']
 const TUTTE: Scheda[] = [...SCHEDE, ...MENU]
-/** Tastierino e Recenti esistono solo con il telefono (VOIP AI). */
-export const SCHEDE_TELEFONO: Scheda[] = ['index', 'recenti']
 /** In basso ci stanno al massimo tante schede (su un iPhone stretto di piu' non si leggono). */
 export const MAX_IN_BASSO = 5
 
@@ -174,11 +172,12 @@ export function titoloScheda(s: Scheda): string {
 /** Cosa puo' usare questo utente su questo server (vedi ui/disponibili.ts). */
 export type Disponibili = { telefono: boolean; utente: boolean; spese: boolean }
 
-/** Il posto esiste per questo utente? Tastierino e Recenti col telefono, Messaggi e Attivita' con l'utente dell'app, Spese con l'app Spese. */
+/**
+ * Il posto esiste per questo utente? Tastierino e Recenti sempre (senza VOIP AI
+ * chiamano con il cellulare), Messaggi e Attivita' con l'utente dell'app, Spese
+ * con l'app Spese.
+ */
 export function disponibile(x: Scheda, d: Disponibili): boolean {
-  if (SCHEDE_TELEFONO.includes(x)) {
-    return d.telefono
-  }
   if (x === 'messaggi' || x === 'attivita') {
     return d.utente
   }
@@ -205,8 +204,8 @@ export function schedeVisibili(ordine: Scheda[], d: Disponibili): Scheda[] {
 }
 
 /**
- * Rimette in una lista completa i posti visibili nel nuovo ordine: quelli che l'utente non vede (Tastierino senza
- * telefono, Spese senza l'app) restano al loro posto, i visibili riempiono gli altri posti e i nuovi vanno in fondo.
+ * Rimette in una lista completa i posti visibili nel nuovo ordine: quelli che l'utente non vede (Messaggi senza
+ * utente dell'app, Spese senza l'app) restano al loro posto, i visibili riempiono gli altri posti e i nuovi vanno in fondo.
  */
 export function rimonta(vecchia: Scheda[], nuoveVisibili: Scheda[], d: Disponibili): Scheda[] {
   const risultato: Scheda[] = []

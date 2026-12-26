@@ -3,7 +3,7 @@
  * la prima volta, spiega a cosa servono prima della domanda di iOS (chi capisce
  * perche' le chiediamo dice di si'). Toccando una notifica si apre la chat.
  *
- * Non fa nulla se il server non ha il modulo GestABLE o su Android (vedi notifiche/push.ts).
+ * Non fa nulla se il server non ha il modulo GestABLE (vedi notifiche/push.ts).
  */
 
 import Ionicons from '@expo/vector-icons/Ionicons'
@@ -60,7 +60,9 @@ export function InvitoNotifiche() {
       return
     }
     return suTocco((d) => {
-      if (d.model === 'discuss.channel' && d.res_id) {
+      if (d.url === '/tap-to-pay') {
+        router.push('/tap-to-pay')
+      } else if (d.model === 'discuss.channel' && d.res_id) {
         router.push({ pathname: '/messaggi/[id]', params: { id: String(d.res_id), tipo: d.channel_type || 'chat', nome: d.name || '' } })
       } else if (d.model && d.res_id) {
         apriRecord(router, d.model, d.res_id, { nome: d.name })

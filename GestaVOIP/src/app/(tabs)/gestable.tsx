@@ -1,5 +1,5 @@
 /**
- * Scheda GestABLE: le app di Odoo rifatte per il telefono (Helpdesk, CRM, Vendite, Fatturazione, FP, Ferie, Presenze e Passwords;
+ * Scheda GestABLE: le app di Odoo rifatte per il telefono (Helpdesk, CRM, Vendite, Fatturazione, FP, Ferie, Presenze, Passwords e Progetti;
  * Spese, Messaggi e Attivita' stanno nel menu ☰). Compaiono solo quelle che
  * l'utente ha in Odoo; le stesse app spariscono dalla griglia di Odoo. Il menu ≡ in alto a destra e'
  * quello della scheda Odoo (voci dell'account) con in cima «Odoo Web».
@@ -19,8 +19,10 @@ import { iconaCrm } from '../../odoo/crm'
 import { iconaFatturazione } from '../../odoo/fatturazione'
 import { iconaFerie } from '../../odoo/ferie'
 import { iconaFp } from '../../odoo/fp'
+import { iconaVoipAi } from '../../odoo/voipai'
 import { iconaPassword } from '../../odoo/password'
 import { iconaPresenze, presenzePossibili, presenzeSalvate } from '../../odoo/presenze'
+import { iconaProgetti } from '../../odoo/progetti'
 import { iconaVendite } from '../../odoo/vendite'
 import { inviaOdoo, rottaOdoo } from '../../ui/comandiOdoo'
 import { GrigliaApp } from '../../ui/GrigliaApp'
@@ -93,11 +95,23 @@ export default function SchedaGestable() {
       ? [{ chiave: 'fatturazione', nome: t('fatturazione.app'), percorso: '/fatturazione' as Href, immagine: iconaFatturazione(server) }]
       : []),
     ...(nativo && menu?.has(APP.fp) ? [{ chiave: 'fp', nome: t('fp.app'), percorso: '/fp' as Href, immagine: iconaFp(server) }] : []),
+    ...(nativo && menu?.has(APP.voipai) ? [{ chiave: 'voipai', nome: t('voipai.app'), percorso: '/voipai' as Href, immagine: iconaVoipAi(server) }] : []),
+    ...(nativo && menu?.has(APP.whatsapp)
+      ? [
+          {
+            chiave: 'whatsapp',
+            nome: t('lavoro.whatsapp.app'),
+            percorso: { pathname: '/messaggi', params: { filtro: 'whatsapp' } } as Href,
+            immagine: `${server}/open_whatsapp_connector/static/description/icon.png`,
+          },
+        ]
+      : []),
     ...(nativo && menu?.has(APP.ferie) ? [{ chiave: 'ferie', nome: t('ferie.app'), percorso: '/ferie' as Href, immagine: iconaFerie(server) }] : []),
     ...(nativo && (presenze || menu?.has(APP.presenze))
       ? [{ chiave: 'presenze', nome: t('presenze.app'), percorso: '/presenze' as Href, immagine: iconaPresenze(server) }]
       : []),
     ...(nativo && menu?.has(APP.passwords) ? [{ chiave: 'password', nome: t('password.app'), percorso: '/password' as Href, immagine: iconaPassword(server) }] : []),
+    ...(nativo && menu?.has(APP.progetti) ? [{ chiave: 'progetti', nome: t('progetti.app'), percorso: '/progetti' as Href, immagine: iconaProgetti(server) }] : []),
   ]
 
   // Nell'ordine scelto dall'utente; le app nuove in fondo, nell'ordine di sempre.

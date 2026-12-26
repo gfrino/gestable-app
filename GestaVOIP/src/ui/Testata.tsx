@@ -15,7 +15,16 @@ import { spazio, useColori } from './tema'
 /** Vero dentro app/(tabs)/scheda-*.tsx: la schermata e' una scheda, non si torna indietro. */
 export const InScheda = createContext(false)
 
-export function Testata({ titolo, sottotitolo, destra, sinistra }: { titolo: string; sottotitolo?: string; destra?: ReactNode; sinistra?: ReactNode }) {
+type Props = {
+  titolo: string
+  sottotitolo?: string
+  destra?: ReactNode
+  sinistra?: ReactNode
+  /** Il titolo si tocca (es. il contatto di una chat): cosa fa, e come si legge ad alta voce. */
+  tocca?: { fai: () => void; etichetta: string }
+}
+
+export function Testata({ titolo, sottotitolo, destra, sinistra, tocca }: Props) {
   const c = useColori()
   const router = useRouter()
   const scheda = useContext(InScheda)
@@ -32,7 +41,14 @@ export function Testata({ titolo, sottotitolo, destra, sinistra }: { titolo: str
           <Ionicons name="chevron-back" size={28} color={c.primario} />
         </Pressable>
       ))}
-      <View style={{ flex: 1 }}>
+      <Pressable
+        onPress={tocca?.fai}
+        disabled={!tocca}
+        accessible={!!tocca}
+        accessibilityRole={tocca ? 'button' : undefined}
+        accessibilityLabel={tocca ? `${titolo}. ${tocca.etichetta}` : undefined}
+        style={({ pressed }) => ({ flex: 1, opacity: pressed ? 0.6 : 1 })}
+      >
         <Text style={[s.titolo, { color: c.testo }]} numberOfLines={1}>
           {titolo}
         </Text>
@@ -41,7 +57,7 @@ export function Testata({ titolo, sottotitolo, destra, sinistra }: { titolo: str
             {sottotitolo}
           </Text>
         ) : null}
-      </View>
+      </Pressable>
       {destra}
     </View>
   )

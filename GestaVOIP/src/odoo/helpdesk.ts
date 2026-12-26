@@ -194,6 +194,26 @@ export async function tickets(server: string, uid: number, filtro: Filtro, testo
   return righe.map(daRiga)
 }
 
+/** Tutti i ticket di un cliente (e dei suoi contatti), dalla sua scheda: prima gli aperti, poi i chiusi. */
+export async function ticketsCliente(server: string, cliente: Id): Promise<Ticket[]> {
+  const s = await struttura(server)
+  const leggi = (chiusi: boolean) =>
+    callKw<RigaTicket[]>(server, 'helpdesk.ticket', 'search_read', [], {
+      domain: [[`stage_id.${s.chiusa}`, '=', chiusi], ['partner_id', 'child_of', cliente]],
+      fields: campiElenco(s),
+      order: 'create_date desc',
+      limit: 100,
+    })
+  const [aperti, chiusi] = await Promise.all([leggi(false), leggi(true)])
+  return [...aperti, ...chiusi].map(daRiga)
+}
+
+/** Quanti ticket aperti ha un cliente. */
+export async function apertiCliente(server: string, cliente: Id): Promise<number> {
+  const s = await struttura(server)
+  return callKw<number>(server, 'helpdesk.ticket', 'search_count', [[[`stage_id.${s.chiusa}`, '=', false], ['partner_id', 'child_of', cliente]]])
+}
+
 export type Conteggi = { miei: number; liberi: number; aperti: number; colleghi: Collega[] }
 
 /**

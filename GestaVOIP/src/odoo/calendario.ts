@@ -188,6 +188,23 @@ export async function eventi(server: string, uid: number, da: Date, a: Date, alt
   return righe.map(daRiga)
 }
 
+/**
+ * Gli appuntamenti di un contatto (e dei contatti della sua azienda), dalla sua
+ * scheda: i prossimi dal piu' vicino, i passati dal piu' recente.
+ */
+export async function eventiContatto(server: string, contatto: Id): Promise<{ prossimi: Evento[]; passati: Evento[] }> {
+  const ora = utc(new Date())
+  const leggi = (quando: unknown[], order: string) =>
+    callKw<Riga[]>(server, 'calendar.event', 'search_read', [], {
+      domain: [['partner_ids', 'child_of', contatto], quando],
+      fields: CAMPI,
+      order,
+      limit: 100,
+    })
+  const [prossimi, passati] = await Promise.all([leggi(['stop', '>=', ora], 'start asc'), leggi(['stop', '<', ora], 'start desc')])
+  return { prossimi: prossimi.map(daRiga), passati: passati.map(daRiga) }
+}
+
 /** Gli eventi del giorno, prima quelli di tutto il giorno, poi per ora. */
 export function delGiorno(lista: Evento[], giorno: Date): Evento[] {
   const chiave = giornoChiave(giorno)
@@ -320,6 +337,8 @@ export type Opzioni = {
   mostraCome: Scelta[]
   haNote: boolean
   haVideo: boolean
+  /** Modulo google_calendar: Odoo crea il link Google Meet sincronizzando con Google. */
+  haMeet: boolean
   haRipetizione: boolean
 }
 
@@ -351,6 +370,7 @@ export async function opzioniEvento(server: string): Promise<Opzioni> {
     mostraCome: scelte('show_as'),
     haNote: 'notes' in campi,
     haVideo: 'videocall_location' in campi,
+    haMeet: 'videocall_location' in campi && !!campi.videocall_source?.selection?.some(([v]) => v === GOOGLE_MEET),
     haRipetizione: 'recurrency' in campi,
   }
 }
@@ -391,17 +411,39 @@ export async function creaInvitato(server: string, email: string): Promise<Perso
   return { id, nome: e, email: e, azienda: '' }
 }
 
-export type Collega = { uid: Id; partnerId: Id; nome: string }
+/** `uid` null: dipendente senza utente Odoo (si segue il suo contatto di lavoro). */
+export type Collega = { uid: Id | null; partnerId: Id; nome: string }
 
-/** I colleghi (utenti interni attivi, io escluso), per il calendario del team. */
+/**
+ * I colleghi per il calendario del team: utenti interni attivi (io escluso) e
+ * dipendenti senza utente (hr.employee.public, il loro contatto di lavoro e'
+ * quello messo tra i partecipanti). Senza il modulo Dipendenti, solo gli utenti.
+ */
 export async function colleghi(server: string, uid: number): Promise<Collega[]> {
-  const r = await callKw<{ id: Id; name: string; partner_id: M2o }[]>(server, 'res.users', 'search_read', [], {
-    domain: [['share', '=', false], ['id', '!=', uid]],
-    fields: ['name', 'partner_id'],
-    order: 'name asc',
-    limit: 300,
-  })
-  return r.filter((u) => u.partner_id).map((u) => ({ uid: u.id, partnerId: (u.partner_id as [Id, string])[0], nome: u.name }))
+  const [utenti, dipendenti] = await Promise.all([
+    callKw<{ id: Id; name: string; partner_id: M2o }[]>(server, 'res.users', 'search_read', [], {
+      domain: [['share', '=', false], ['id', '!=', uid]],
+      fields: ['name', 'partner_id'],
+      order: 'name asc',
+      limit: 300,
+    }),
+    callKw<{ id: Id; name: string; work_contact_id: M2o }[]>(server, 'hr.employee.public', 'search_read', [], {
+      domain: [['user_id', '=', false], ['work_contact_id', '!=', false]],
+      fields: ['name', 'work_contact_id'],
+      order: 'name asc',
+      limit: 300,
+    }).catch(() => []),
+  ])
+  const lista: Collega[] = utenti.filter((u) => u.partner_id).map((u) => ({ uid: u.id, partnerId: (u.partner_id as [Id, string])[0], nome: u.name }))
+  const visti = new Set(lista.map((x) => x.partnerId))
+  for (const d of dipendenti) {
+    const partnerId = (d.work_contact_id as [Id, string])[0]
+    if (!visti.has(partnerId)) {
+      visti.add(partnerId)
+      lista.push({ uid: null, partnerId, nome: d.name })
+    }
+  }
+  return lista.sort((a, b) => a.nome.localeCompare(b.nome))
 }
 
 /** Un colore per collega, sempre lo stesso (si distinguono a colpo d'occhio, chiari e scuri). */
@@ -424,6 +466,18 @@ export async function cercaUtenti(server: string, testo: string): Promise<Person
     limit: 60,
   })
   return r.map((u) => ({ id: u.id, nome: u.name, email: u.login, azienda: '' }))
+}
+
+/**
+ * Nel modulo, `video` uguale a GOOGLE_MEET: «crea un Google Meet». Il link non
+ * si chiede prima: lo crea il modulo google_calendar di Odoo quando manda il
+ * nuovo evento a Google (solo se l'evento non ha ne' luogo ne' link video).
+ */
+export const GOOGLE_MEET = 'google_meet'
+
+/** Un link di Google Meet (meet.google.com/...). */
+export function eMeet(url: string): boolean {
+  return url.includes('meet.google.com')
 }
 
 /** Un link di videochiamata di Odoo (Discuss), nuovo. */
@@ -531,8 +585,26 @@ export async function salvaEvento(
   if (m.organizzatoreId) {
     v.user_id = m.organizzatoreId
   }
+  // Odoo (google_calendar) chiede a Google un Meet per ogni evento nuovo senza
+  // luogo e senza link. Meet scelto: si crea senza luogo e il luogo si scrive
+  // dopo, quando il Meet esiste gia'. Nessuna videochiamata: si crea con un
+  // luogo provvisorio (uno spazio), cosi' Odoo non chiede il Meet, e poi lo si
+  // toglie; dopo il primo invio a Google Odoo non lo chiede piu'.
+  let luogoDopo: string | false | undefined
   if ('videocall_location' in campi) {
-    v.videocall_location = m.video.trim() || false
+    if (m.video === GOOGLE_MEET) {
+      if (id === null) {
+        v.videocall_location = false
+        luogoDopo = (v.location as string | false) || undefined
+        v.location = false
+      }
+    } else {
+      v.videocall_location = m.video.trim() || false
+      if (id === null && !v.videocall_location && !v.location && campi.videocall_source?.selection?.some(([x]) => x === GOOGLE_MEET)) {
+        v.location = ' '
+        luogoDopo = false
+      }
+    }
   }
   if (!prima || m.descrizione.trim() !== prima.descrizione.trim()) {
     v.description = m.descrizione.trim() ? htmlDaTesto(m.descrizione) : false
@@ -568,7 +640,11 @@ export async function salvaEvento(
     if (!m.invitati.some((p) => p.id === io)) {
       v.partner_ids = [[6, 0, [io, ...m.invitati.map((p) => p.id)]]]
     }
-    return callKw<Id>(server, 'calendar.event', 'create', [v])
+    const nuovo = await callKw<Id>(server, 'calendar.event', 'create', [v])
+    if (luogoDopo !== undefined) {
+      await callKw<boolean>(server, 'calendar.event', 'write', [[nuovo], { location: luogoDopo }])
+    }
+    return nuovo
   }
   if (prima?.inSerie && ambito) {
     v.recurrence_update = ambito

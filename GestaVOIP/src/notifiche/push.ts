@@ -1,10 +1,9 @@
 /**
  * Notifiche push dei messaggi di Odoo (modulo tw_gestable_mobile sul server).
  *
- * Per ora solo iPhone: su Android le chiamate arrivano dal canale Firebase di
- * Twilio, e un secondo ricevitore Firebase (quello di expo-notifications) le
- * ruberebbe. expo-notifications e' escluso dalla build Android (package.json,
- * expo.autolinking) e qui non si carica nemmeno.
+ * iPhone e Android. Su Android lo stesso token Expo porta anche le notifiche di
+ * chiamata (src/voip/compitoChiamata.ts): quelle sono solo dati e le gestisce il
+ * task; queste hanno titolo e testo e le mostra il sistema, sul canale «default».
  *
  * Il server sceglie a chi mandare (gli stessi che Odoo avvisa nel browser);
  * l'app registra il telefono dopo l'accesso, lo toglie all'uscita, apre la chat
@@ -23,12 +22,11 @@ import { segnalaErrore } from '../ui/crash'
 type ModuloNotifiche = typeof import('expo-notifications')
 
 /**
- * Caricato solo se il modulo nativo c'e': su Android e' escluso dalla build, e
- * le app 1.2 e precedenti (che ricevono lo stesso JavaScript per OTA) non lo
- * hanno; un import statico le farebbe chiudere all'avvio. Senza, niente notifiche.
+ * Caricato solo se il modulo nativo c'e': le app 1.2 e precedenti non lo hanno;
+ * un import statico le farebbe chiudere all'avvio. Senza, niente notifiche.
  */
 function caricaNotifiche(): ModuloNotifiche | null {
-  if (Platform.OS !== 'ios' || !requireOptionalNativeModule('ExpoPushTokenManager') || !requireOptionalNativeModule('ExpoNotificationsEmitter')) {
+  if (!requireOptionalNativeModule('ExpoPushTokenManager') || !requireOptionalNativeModule('ExpoNotificationsEmitter')) {
     return null
   }
   try {
@@ -54,6 +52,10 @@ export type DatiNotifica = {
   message_id?: number
   channel_type?: string
   name?: string
+  /** Notifica locale dell'app (es. Tap to Pay): la schermata da aprire. */
+  url?: string
+  /** «gestable_read»: notifica silenziosa, una chat letta altrove (vedi lette.ts). */
+  type?: string
 }
 
 export function pushDisponibile(): boolean {
@@ -76,8 +78,26 @@ export async function chiediPermesso(): Promise<boolean> {
     return false
   }
   await segnaChiesto()
+  await canaleAndroid()
   const p = await N.requestPermissionsAsync({ ios: { allowAlert: true, allowSound: true, allowBadge: false } })
   return p.granted
+}
+
+/**
+ * Android: il canale «default», quello che Expo usa quando il server non ne indica
+ * uno. Creato qui con importanza alta, cosi' la notifica compare in alto con il
+ * suono; se lo creasse Expo sarebbe a importanza normale (solo nella tendina).
+ */
+async function canaleAndroid(): Promise<void> {
+  if (!N || Platform.OS !== 'android') {
+    return
+  }
+  await N.setNotificationChannelAsync('default', {
+    name: 'Notifiche',
+    importance: N.AndroidImportance.HIGH,
+    sound: 'default',
+    vibrationPattern: [0, 250, 250, 250],
+  }).catch((e: unknown) => segnalaErrore(e, 'notifiche: canale Android'))
 }
 
 /** L'invito e' stato visto (anche con «Non ora»): non torna, si attiva da Impostazioni. */
@@ -108,12 +128,13 @@ export async function registraTelefono(server: string): Promise<boolean> {
   if (!N || (await permesso()) !== 'concesso') {
     return false
   }
+  await canaleAndroid()
   const projectId = (Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined)?.eas?.projectId
-  // iOS a volte non consegna il codice (rete, simulatore): non si aspetta per sempre.
+  // A volte il sistema non consegna il codice (rete, simulatore): non si aspetta per sempre.
   const token = (
     await Promise.race([
       N.getExpoPushTokenAsync(projectId ? { projectId } : undefined),
-      new Promise<never>((_, no) => setTimeout(() => no(new Error('push token: nessuna risposta da iOS')), ATTESA_TOKEN)),
+      new Promise<never>((_, no) => setTimeout(() => no(new Error('push token: nessuna risposta dal sistema')), ATTESA_TOKEN)),
     ])
   ).data
   const r = await rpc<{ status: string; message?: string }>(server, '/gestable/device/register', {
@@ -121,6 +142,8 @@ export async function registraTelefono(server: string): Promise<boolean> {
     platform: Platform.OS,
     label: Device.modelName || Device.deviceName || '',
     app_version: Application.nativeApplicationVersion || '',
+    // Questa app toglie le notifiche delle chat lette al computer (lette.ts).
+    read_sync: true,
   })
   if (r.status !== 'success') {
     throw new Error(r.message || 'register')
@@ -169,6 +192,11 @@ export function quandoArriva(fn: (dati: DatiNotifica) => void): () => void {
   }
 }
 
+/** Una notizia per le schermate aperte (es. chat letta altrove). */
+export function avvisaAscoltatori(d: DatiNotifica): void {
+  ascoltatori.forEach((fn) => fn(d))
+}
+
 function dati(n: { request: { content: { data?: unknown } } }): DatiNotifica {
   return (n.request.content.data || {}) as DatiNotifica
 }
@@ -177,7 +205,11 @@ if (N) {
   N.setNotificationHandler({
     handleNotification: async (n) => {
       const d = dati(n)
-      ascoltatori.forEach((fn) => fn(d))
+      if (d.type === 'gestable_read') {
+        // Silenziosa: ci pensa il task.
+        return { shouldShowBanner: false, shouldShowList: false, shouldPlaySound: false, shouldSetBadge: false }
+      }
+      avvisaAscoltatori(d)
       const stessaChat = d.model === 'discuss.channel' && !!d.res_id && d.res_id === chatAperta
       return { shouldShowBanner: !stessaChat, shouldShowList: !stessaChat, shouldPlaySound: !stessaChat, shouldSetBadge: false }
     },

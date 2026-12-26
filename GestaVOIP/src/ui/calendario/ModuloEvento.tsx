@@ -30,6 +30,8 @@ import {
   giornoChiave,
   lettereGiorni,
   linkVideoOdoo,
+  GOOGLE_MEET,
+  eMeet,
   nomeGiorno,
   fraseOrdinale,
   opzioniEvento,
@@ -88,16 +90,21 @@ const giornoBreve = (d: Date) => {
   return x.charAt(0).toUpperCase() + x.slice(1)
 }
 
-function Chip({ testo, attivo, onPress }: { testo: string; attivo: boolean; onPress: () => void }) {
+/** `stretto`: chip che dividono una riga in parti uguali (durate), senza spunta. */
+function Chip({ testo, attivo, onPress, stretto }: { testo: string; attivo: boolean; onPress: () => void; stretto?: boolean }) {
   const c = useColori()
   return (
     <Pressable
       onPress={onPress}
-      style={[s.chip, { borderColor: attivo ? c.primario : c.bordo, backgroundColor: attivo ? c.primarioTenue : c.superficie }]}
+      style={[
+        s.chip,
+        stretto && s.chipStretto,
+        { borderColor: attivo ? c.primario : c.bordo, backgroundColor: attivo ? c.primarioTenue : c.superficie },
+      ]}
       accessibilityRole="button"
       accessibilityState={{ selected: attivo }}
     >
-      {attivo ? <Ionicons name="checkmark" size={15} color={c.primario} /> : null}
+      {attivo && !stretto ? <Ionicons name="checkmark" size={15} color={c.primario} /> : null}
       <Text style={[s.chipTesto, { color: attivo ? c.primario : c.testo }]} numberOfLines={1}>
         {testo}
       </Text>
@@ -161,7 +168,7 @@ function Contatore({ valore, cambia, min = 1, max = 99 }: { valore: number; camb
 
 type Selettore = null | 'giornoInizio' | 'oraInizio' | 'giornoFine' | 'oraFine' | 'finoAl' | 'invitati' | 'organizzatore'
 
-export function ModuloEvento({ id, giorno }: { id: number | null; giorno?: string }) {
+export function ModuloEvento({ id, giorno, contatto, contattoNome = '' }: { id: number | null; giorno?: string; contatto?: number; contattoNome?: string }) {
   const c = useColori()
   const router = useRouter()
   const { sessione } = useApp()
@@ -188,10 +195,14 @@ export function ModuloEvento({ id, giorno }: { id: number | null; giorno?: strin
           tuttoIlGiorno: false,
           inizio,
           fine: new Date(inizio.getTime() + 3_600_000),
-          invitati: [{ id: io, nome, email: sessione?.utente.login || '', azienda: '' }],
+          invitati: [
+            { id: io, nome, email: sessione?.utente.login || '', azienda: '' },
+            ...(contatto && contatto !== io ? [{ id: contatto, nome: contattoNome, email: '', azienda: '' }] : []),
+          ],
           organizzatoreId: uid,
           luogo: '',
-          video: '',
+          // Come in Odoo con google_calendar: Google Meet di default.
+          video: o.haMeet ? GOOGLE_MEET : '',
           descrizione: '',
           note: '',
           etichette: [],
@@ -240,7 +251,7 @@ export function ModuloEvento({ id, giorno }: { id: number | null; giorno?: strin
     return () => {
       valido = false
     }
-  }, [server, uid, id, giorno, sessione?.utente.name, sessione?.utente.login])
+  }, [server, uid, id, giorno, contatto, contattoNome, sessione?.utente.name, sessione?.utente.login])
 
   const titoloPagina = id === null ? t('calendario.nuovo') : t('calendario.modificaTitolo')
 
@@ -290,9 +301,13 @@ export function ModuloEvento({ id, giorno }: { id: number | null; giorno?: strin
     cambia({ ripetizione: { ...base, ...parte } })
   }
 
-  async function sceltaVideo(tipo: 'nessuna' | 'odoo' | 'link') {
+  async function sceltaVideo(tipo: 'nessuna' | 'meet' | 'odoo' | 'link') {
     if (tipo === 'nessuna') {
       cambia({ video: '' })
+    } else if (tipo === 'meet') {
+      if (!eMeet(m!.video)) {
+        cambia({ video: prima && eMeet(prima.video) ? prima.video : GOOGLE_MEET })
+      }
     } else if (tipo === 'odoo') {
       if (!m!.video.includes(VIDEO_ODOO)) {
         try {
@@ -302,7 +317,8 @@ export function ModuloEvento({ id, giorno }: { id: number | null; giorno?: strin
         }
       }
     } else {
-      cambia({ video: m!.video.includes(VIDEO_ODOO) ? '' : m!.video || 'https://' })
+      const via = m!.video.includes(VIDEO_ODOO) || m!.video === GOOGLE_MEET || eMeet(m!.video)
+      cambia({ video: via ? 'https://' : m!.video || 'https://' })
     }
   }
 
@@ -331,7 +347,15 @@ export function ModuloEvento({ id, giorno }: { id: number | null; giorno?: strin
     }
   }
 
-  const video = !m.video ? 'nessuna' : m.video.includes(VIDEO_ODOO) ? 'odoo' : 'link'
+  const video = !m.video
+    ? 'nessuna'
+    : m.video === GOOGLE_MEET || eMeet(m.video)
+      ? 'meet'
+      : m.video.includes(VIDEO_ODOO)
+        ? 'odoo'
+        : 'link'
+  // Un Meet nuovo lo crea Odoo solo per un evento nuovo; uno esistente resta.
+  const conMeet = opzioni.haMeet && (id === null || video === 'meet' || !!(prima && eMeet(prima.video)))
   const r = m.ripetizione
   const unita = r ? TIPI.find((x) => x.tipo === r.tipo)!.unita : ''
   const campo = [s.campo, { backgroundColor: c.sfondo, borderColor: c.bordo, color: c.testo }]
@@ -368,15 +392,19 @@ export function ModuloEvento({ id, giorno }: { id: number | null; giorno?: strin
               {!m.tuttoIlGiorno ? <Bottone testo={ora(m.fine)} onPress={() => setAperto('oraFine')} etichetta={t('calendario.oraFine')} /> : null}
             </View>
             {!m.tuttoIlGiorno ? (
-              <View style={s.chips}>
-                {DURATE.map((minuti) => (
-                  <Chip
-                    key={minuti}
-                    testo={t(`calendario.durata${minuti}`)}
-                    attivo={durata === minuti * 60_000}
-                    onPress={() => cambia({ fine: new Date(m.inizio.getTime() + minuti * 60_000) })}
-                  />
-                ))}
+              <View style={s.durate}>
+                <Text style={[s.sotto, { color: c.testo2 }]}>{t('calendario.durata')}</Text>
+                <View style={s.chipsRiga}>
+                  {DURATE.map((minuti) => (
+                    <Chip
+                      key={minuti}
+                      stretto
+                      testo={t(`calendario.durata${minuti}`)}
+                      attivo={durata === minuti * 60_000}
+                      onPress={() => cambia({ fine: new Date(m.inizio.getTime() + minuti * 60_000) })}
+                    />
+                  ))}
+                </View>
               </View>
             ) : null}
           </Sezione>
@@ -438,6 +466,9 @@ export function ModuloEvento({ id, giorno }: { id: number | null; giorno?: strin
                 <Text style={[s.sotto, { color: c.testo2 }]}>{t('calendario.videochiamata')}</Text>
                 <View style={s.chips}>
                   <Chip testo={t('calendario.nessuna')} attivo={video === 'nessuna'} onPress={() => void sceltaVideo('nessuna')} />
+                  {conMeet ? (
+                    <Chip testo="Google Meet" attivo={video === 'meet'} onPress={() => void sceltaVideo('meet')} />
+                  ) : null}
                   <Chip testo="Odoo" attivo={video === 'odoo'} onPress={() => void sceltaVideo('odoo')} />
                   <Chip testo={t('calendario.altroLink')} attivo={video === 'link'} onPress={() => void sceltaVideo('link')} />
                 </View>
@@ -453,10 +484,12 @@ export function ModuloEvento({ id, giorno }: { id: number | null; giorno?: strin
                     keyboardType="url"
                     accessibilityLabel={t('calendario.linkVideo')}
                   />
-                ) : video === 'odoo' ? (
+                ) : video === 'odoo' || (video === 'meet' && m.video !== GOOGLE_MEET) ? (
                   <Text style={[s.sotto, { color: c.testo3 }]} numberOfLines={1}>
                     {m.video}
                   </Text>
+                ) : video === 'meet' ? (
+                  <Text style={[s.sotto, { color: c.testo3 }]}>{t('calendario.meetAlSalvataggio')}</Text>
                 ) : null}
               </>
             ) : null}
@@ -730,6 +763,9 @@ const s = StyleSheet.create({
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spazio.s },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 36, paddingHorizontal: 12, borderRadius: 18, borderWidth: 1 },
   chipTesto: { fontSize: 14, fontWeight: '700' },
+  durate: { gap: 6 },
+  chipsRiga: { flexDirection: 'row', gap: 6 },
+  chipStretto: { flex: 1, minWidth: 0, justifyContent: 'center', paddingHorizontal: 2 },
   persona: { flexDirection: 'row', alignItems: 'center', gap: spazio.m, minHeight: 44 },
   nome: { fontSize: 15, fontWeight: '600' },
   sotto: { fontSize: 13 },

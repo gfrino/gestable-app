@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools">
+  <application>
+    <!-- «Rifiuta» nella notifica della chiamata in arrivo (ChiamataInArrivo.kt). -->
+    <receiver android:name="expo.modules.gestablenativo.RifiutaChiamata" android:exported="false" />
+    <!-- Notifiche: il servizio di Expo, piu' il logo del modulo (NotificheConLogo.kt). Uno solo dei due. -->
+    <service android:name="expo.modules.notifications.service.ExpoFirebaseMessagingService" tools:node="remove" />
+    <service android:name="expo.modules.gestablenativo.NotificheConLogo" android:exported="false">
+      <intent-filter>
+        <action android:name="com.google.firebase.MESSAGING_EVENT" />
+      </intent-filter>
+    </service>
+  </application>
+</manifest>

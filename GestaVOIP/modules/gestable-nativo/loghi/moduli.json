@@ -1,0 +1,26 @@
+{
+  "tipi": {
+    "calendar_reminder": "calendario",
+    "attendance_reminder": "presenze",
+    "card_payment": "pagamenti"
+  },
+  "modelli": {
+    "discuss.channel": "chat",
+    "calendar.event": "calendario",
+    "hr.attendance": "presenze",
+    "helpdesk.ticket": "helpdesk",
+    "crm.lead": "crm",
+    "sale.order": "vendite",
+    "purchase.order": "acquisti",
+    "account.move": "fatture",
+    "account.payment": "pagamenti",
+    "payment.transaction": "pagamenti",
+    "project.task": "progetti",
+    "project.project": "progetti",
+    "hr.expense": "spese",
+    "hr.expense.sheet": "spese",
+    "hr.leave": "ferie",
+    "stock.picking": "magazzino",
+    "res.partner": "contatti"
+  }
+}

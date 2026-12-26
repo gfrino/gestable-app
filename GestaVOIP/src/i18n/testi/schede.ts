@@ -27,6 +27,8 @@ export const it = {
 
   // Recenti
   'schede.nessunaChiamata': 'Nessuna chiamata, per ora.',
+  'schede.recentiCellulare': 'Le chiamate fatte da GestABLE con il cellulare, salvate su questo telefono.',
+  'schede.nessunaChiamataCellulare': 'Nessuna chiamata. Quelle che fai da GestABLE compariranno qui.',
   'schede.mie': 'Mie',
   'schede.tutte': 'Tutte',
   'schede.assistenteAI': 'Assistente AI',
@@ -63,6 +65,7 @@ export const it = {
   'schede.email': 'Email',
   'schede.mappa': 'Mappa',
   'schede.azienda': 'Azienda',
+  'schede.collegaAzienda': 'Collega a un’azienda',
   'schede.contatto': 'Contatto',
   'schede.cellulare': 'Cellulare',
   'schede.telefono': 'Telefono',
@@ -108,6 +111,9 @@ export const it = {
   'schede.creaVoce': 'Crea «{nome}»',
   'schede.opportunita': 'Opportunità',
   'schede.appuntamenti': 'Appuntamenti',
+  'schede.ticketAperti': 'Ticket aperti',
+  'schede.prossimi': 'Prossimi',
+  'schede.passati': 'Passati',
 }
 
 export const en: Record<keyof typeof it, string> = {
@@ -133,6 +139,8 @@ export const en: Record<keyof typeof it, string> = {
   'schede.cancella': 'Delete',
 
   'schede.nessunaChiamata': 'No calls yet.',
+  'schede.recentiCellulare': 'Calls made from GestABLE with your mobile line, saved on this phone.',
+  'schede.nessunaChiamataCellulare': 'No calls yet. Calls you make from GestABLE will show up here.',
   'schede.mie': 'Mine',
   'schede.tutte': 'All',
   'schede.assistenteAI': 'AI assistant',
@@ -167,6 +175,7 @@ export const en: Record<keyof typeof it, string> = {
   'schede.email': 'Email',
   'schede.mappa': 'Map',
   'schede.azienda': 'Company',
+  'schede.collegaAzienda': 'Link to a company',
   'schede.contatto': 'Contact',
   'schede.cellulare': 'Mobile',
   'schede.telefono': 'Phone',
@@ -211,4 +220,7 @@ export const en: Record<keyof typeof it, string> = {
   'schede.creaVoce': 'Create “{nome}”',
   'schede.opportunita': 'Opportunities',
   'schede.appuntamenti': 'Meetings',
+  'schede.ticketAperti': 'Open tickets',
+  'schede.prossimi': 'Upcoming',
+  'schede.passati': 'Past',
 }

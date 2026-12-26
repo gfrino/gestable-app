@@ -6,18 +6,22 @@
 
 import Ionicons from '@expo/vector-icons/Ionicons'
 import * as Haptics from 'expo-haptics'
-import { useRouter } from 'expo-router'
+import { useNavigation } from 'expo-router'
 import { useEffect, useRef, useState } from 'react'
 import { Alert, FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { t } from '../../i18n'
 import { cercaContatti, colleghi, type Collega, type Contatto } from '../../voip/api'
+import { cercaContatti as cercaInOdoo } from '../../odoo/contatti'
 import { conTelefono } from '../../odoo/sessione'
-import { useApp } from '../../voip/Contesto'
+import { useApp, useTelefono } from '../../voip/Contesto'
 import { telefono } from '../../voip/telefono'
 import { ROTTA, schedaAvvio, useAspetto, type Scheda } from '../../ui/Aspetto'
 import { useDisponibili } from '../../ui/disponibili'
+import { MarchioOperatore } from '../../ui/MarchioOperatore'
 import { PulsanteMenu } from '../../ui/MenuLaterale'
+import { avvioFatto, segnaAvvio } from '../../ui/avvio'
+import { chiamaNumero } from '../../ui/chiama'
 import { StatoLinea } from '../../ui/StatoLinea'
 import { raggio, spazio, useColori } from '../../ui/tema'
 
@@ -28,44 +32,71 @@ const TASTI: [string, string][] = [
   ['*', ''], ['0', '+'], ['#', ''],
 ]
 
-// La scheda scelta come prima in Impostazioni si apre una volta sola, all'avvio:
-// dopo, toccando Tastierino, si resta qui.
-let avvioFatto = false
+/**
+ * Senza VOIP AI la ricerca del centralino non c'e': si cercano i contatti di
+ * Odoo con un numero (cellulare prima, poi fisso).
+ */
+async function cercaConNumero(server: string, testo: string): Promise<Contatto[]> {
+  const voci = await cercaInOdoo(server, testo, { ruolo: null, tipo: null }, 0, 12)
+  return voci
+    .filter((v) => v.cellulare || v.telefono)
+    .map((v) => ({
+      key: `p-${v.id}`,
+      id: v.id,
+      model: 'res.partner' as const,
+      name: v.nome,
+      subtitle: v.azienda || v.citta,
+      number: v.cellulare || v.telefono,
+      label: v.cellulare ? t('schede.cellulare') : t('schede.telefono'),
+    }))
+}
 
 /**
  * All'avvio l'app apre sempre questa scheda («/»): da qui si passa alla prima
- * scheda scelta in Impostazioni; senza VOIP AI il tastierino non c'e' e si va
- * sulla prima scheda disponibile (Odoo, se non si e' scelto altro).
+ * scheda scelta in Impostazioni (senza VOIP AI, finche' non si e' scelto
+ * altro, GestABLE). Il tastierino c'e' sempre: senza VOIP AI chiama con il
+ * cellulare.
  */
 export default function SchedaTastierino() {
-  const { sessione } = useApp()
-  const router = useRouter()
+  const navigazione = useNavigation<{ jumpTo: (scheda: string) => void }>()
   const { aspetto } = useAspetto()
-  const senza = !!sessione && !conTelefono(sessione)
   const disponibili = useDisponibili()
-  const prima = schedaAvvio(aspetto, { ...disponibili, telefono: !senza })
-  const vai = prima !== 'index' && (senza || !avvioFatto)
+  const prima = schedaAvvio(aspetto, disponibili)
+  const vai = prima !== 'index' && !avvioFatto()
   // Si decide una volta, quando la scheda si monta: se poi l'ordine cambia
   // (da Impostazioni) non si deve saltare via dalla schermata aperta.
   const salto = useRef<Exclude<Scheda, 'index'> | ''>(vai ? (prima as Exclude<Scheda, 'index'>) : '')
   // Il tastierino resta pronto per quando lo si tocca dopo l'avvio.
   const [pronto, setPronto] = useState(!vai)
   // <Redirect> qui non basta: alla prima navigazione dell'app viene ignorato.
+  // Si cambia solo scheda (jumpTo), senza router.replace: se l'app e' stata aperta
+  // toccando una notifica, sopra le schede c'e' gia' la chat e replace la toglierebbe.
+  // Al giro dopo il montaggio: prima la barra delle schede non riceve ancora comandi.
   useEffect(() => {
-    avvioFatto = true
-    if (salto.current) {
-      router.replace(`/${ROTTA[salto.current]}` as Parameters<typeof router.replace>[0])
-    }
+    segnaAvvio()
+    const salta = setTimeout(() => {
+      if (salto.current) {
+        navigazione.jumpTo(ROTTA[salto.current])
+        salto.current = ''
+      }
+    }, 0)
     // Una volta sola, al montaggio: dopo il salto il tastierino si mostra quando lo si tocca.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setPronto(true)
-  }, [router])
-  return senza || !pronto ? null : <Tastierino />
+    return () => clearTimeout(salta)
+  }, [navigazione])
+  return !pronto ? null : <Tastierino />
 }
 
 function Tastierino() {
   const c = useColori()
   const { sessione } = useApp()
+  const { registrazione, uscita, lineaCellulare } = useTelefono()
+  // Senza VOIP AI sul server si chiama con la linea del cellulare.
+  const cellulare = !!sessione && !conTelefono(sessione)
+  // Senza linea nel centralino GestABLE non chiama: lo si dice qui, dove si chiama.
+  const spiegazione =
+    cellulare || lineaCellulare ? '' : registrazione === 'senza-sip' ? t('telefono.senzaSip') : !uscita ? t('telefono.senzaUscita') : ''
   const [modo, setModo] = useState<'numero' | 'nome'>('numero')
   const [testo, setTesto] = useState('')
   const [nome, setNome] = useState('')
@@ -75,12 +106,12 @@ function Tastierino() {
   // I colleghi con l'interno: compaiono per primi fra i suggerimenti.
   const [interni, setInterni] = useState<Collega[]>([])
   useEffect(() => {
-    if (sessione) {
+    if (sessione && !cellulare) {
       colleghi(sessione.server)
         .then(setInterni)
         .catch(() => undefined)
     }
-  }, [sessione])
+  }, [sessione, cellulare])
   // Con il tastierino si cerca fra i numeri da 3 cifre in su; con la ricerca
   // per nome dal secondo carattere.
   const termine = (modo === 'nome' ? nome : testo).trim()
@@ -95,12 +126,13 @@ function Tastierino() {
     }
     const mia = ++ricerca.current
     const timer = setTimeout(() => {
-      cercaContatti(sessione.server, termine)
+      const richiesta = cellulare ? cercaConNumero(sessione.server, termine) : cercaContatti(sessione.server, termine)
+      richiesta
         .then((voci) => mia === ricerca.current && setTrovati({ termine, voci }))
         .catch(() => mia === ricerca.current && setTrovati({ termine, voci: [] }))
     }, 250)
     return () => clearTimeout(timer)
-  }, [cerca, termine, sessione])
+  }, [cerca, termine, sessione, cellulare])
 
   // Si mostrano solo i risultati della ricerca corrente, e solo le voci con un
   // nome vero: in Odoo ci sono record il cui nome e' il numero stesso
@@ -164,6 +196,12 @@ function Tastierino() {
       return
     }
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)
+    if (cellulare) {
+      chiamaNumero(sessione, numero, scelto?.name || '')
+      setTesto('')
+      setScelto(null)
+      return
+    }
     try {
       await telefono.chiamaDaApp(numero, scelto?.name || '')
       setTesto('')
@@ -254,7 +292,7 @@ function Tastierino() {
         <View style={s.altoLato}>
           <PulsanteMenu />
         </View>
-        <StatoLinea />
+        <StatoLinea cellulare={cellulare} />
         <View style={s.altoLato} />
       </View>
 
@@ -271,6 +309,11 @@ function Tastierino() {
         {scelto ? (
           <Text style={[s.dettaglio, { color: c.testo2 }]} numberOfLines={1}>
             {scelto.number} · {scelto.label}
+          </Text>
+        ) : null}
+        {spiegazione && !scelto && !testo ? (
+          <Text style={[s.dettaglio, { color: c.ambra }]} numberOfLines={4}>
+            {spiegazione}
           </Text>
         ) : null}
       </View>
@@ -335,6 +378,11 @@ function Tastierino() {
           ) : null}
         </View>
       </View>
+      {cellulare ? null : (
+        <View style={s.marchio}>
+          <MarchioOperatore colore={c.testo3} altezza={26} />
+        </View>
+      )}
     </SafeAreaView>
   )
 }
@@ -364,7 +412,9 @@ const s = StyleSheet.create({
   tasto: { width: '30%', aspectRatio: 1.45, borderRadius: raggio.l, alignItems: 'center', justifyContent: 'center' },
   cifra: { fontSize: 30, fontWeight: '500' },
   lettere: { fontSize: 11, letterSpacing: 1.5, marginTop: -2 },
-  azioni: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: spazio.l },
+  // «Powered by» (VoipTel o Twilio) a meta' tra il pulsante verde e la barra dei tab: stesso spazio sopra e sotto.
+  marchio: { alignItems: 'center', paddingBottom: 13 },
+  azioni: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: spazio.l, paddingBottom: 13 },
   lato: { width: 64, alignItems: 'center' },
   latoTasto: { alignItems: 'center', gap: 2 },
   latoTesto: { fontSize: 12, fontWeight: '600' },

@@ -55,7 +55,7 @@ import { CercaPersone } from '../../ui/calendario/CercaPersone'
 import { chiamaNumero } from '../../ui/chiama'
 import { inviaOdoo, rottaOdoo } from '../../ui/comandiOdoo'
 import { Foglio } from '../../ui/Foglio'
-import { colorePriorita, oreMinuti, quantoFa } from '../../ui/formatoHelpdesk'
+import { colorePriorita, leggiOre, oreMinuti, quantoFa } from '../../ui/formatoHelpdesk'
 import { Pulsante } from '../../ui/Pulsante'
 import { SceltaElenco } from '../../ui/SceltaElenco'
 import { Testata } from '../../ui/Testata'
@@ -70,21 +70,6 @@ const TEMPI = [0.25, 0.5, 1, 1.5, 2]
 function oggiIso(): string {
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
-
-/** «1:30», «1,5» o «90m» → ore decimali. */
-function leggiOre(testo: string): number {
-  const x = testo.trim().toLowerCase()
-  const hm = /^(\d+):(\d{1,2})$/.exec(x)
-  if (hm) {
-    return Number(hm[1]) + Number(hm[2]) / 60
-  }
-  const min = /^(\d+)\s*m/.exec(x)
-  if (min) {
-    return Number(min[1]) / 60
-  }
-  const n = parseFloat(x.replace(',', '.'))
-  return Number.isFinite(n) ? n : 0
 }
 
 function errore(titolo: string, e: unknown) {

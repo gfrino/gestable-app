@@ -13,6 +13,8 @@ import { ProviderMenu } from '../ui/MenuLaterale'
 import { useColori } from '../ui/tema'
 import { Caricamento } from '../ui/Caricamento'
 import { InvitoNotifiche } from '../ui/InvitoNotifiche'
+import { ProviderIncasso } from '../ui/vendite/ProviderIncasso'
+import { PreparaTapToPay } from '../ui/vendite/TapToPay'
 
 // La schermata di avvio resta finche' l'apertura non e' pronta (ui/Apertura.tsx).
 SplashScreen.preventAutoHideAsync().catch(() => undefined)
@@ -46,6 +48,7 @@ function Navigazione() {
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="messaggi/index" />
           <Stack.Screen name="messaggi/[id]" />
+          <Stack.Screen name="messaggi/whatsapp-nuovo" />
           <Stack.Screen name="attivita" />
           <Stack.Screen name="spese/index" />
           <Stack.Screen name="spese/[id]" />
@@ -57,6 +60,12 @@ function Navigazione() {
           <Stack.Screen name="crm/index" />
           <Stack.Screen name="crm/[id]" />
           <Stack.Screen name="crm/nuova" options={{ presentation: 'modal' }} />
+          <Stack.Screen name="voipai/index" />
+          <Stack.Screen name="voipai/numeri" />
+          <Stack.Screen name="voipai/numero" options={{ presentation: 'modal' }} />
+          <Stack.Screen name="voipai/registro" />
+          <Stack.Screen name="voipai/chiamata/[id]" />
+          <Stack.Screen name="voipai/orari" />
           <Stack.Screen name="vendite/index" />
           <Stack.Screen name="vendite/[id]" />
           <Stack.Screen name="vendite/nuovo" options={{ presentation: 'modal' }} />
@@ -69,17 +78,23 @@ function Navigazione() {
           <Stack.Screen name="password/index" />
           <Stack.Screen name="password/[id]" />
           <Stack.Screen name="password/modifica" options={{ presentation: 'modal' }} />
+          <Stack.Screen name="progetti/index" />
+          <Stack.Screen name="progetti/[id]" />
+          <Stack.Screen name="progetti/progetto/[id]" />
+          <Stack.Screen name="progetti/nuova" options={{ presentation: 'modal' }} />
           <Stack.Screen name="fp/index" />
           <Stack.Screen name="fp/elenco" />
           <Stack.Screen name="fp/[id]" />
           <Stack.Screen name="fp/allocazione/[id]" />
           <Stack.Screen name="calendario/[id]" />
+          <Stack.Screen name="calendario/contatto" />
           <Stack.Screen name="calendario/nuovo" options={{ presentation: 'modal' }} />
           <Stack.Screen name="calendario/modifica" options={{ presentation: 'modal' }} />
           <Stack.Screen name="contatti/[id]" />
           <Stack.Screen name="contatti/nuovo" options={{ presentation: 'modal' }} />
           {/* Per tutti: la lingua si sceglie anche senza telefono. */}
           <Stack.Screen name="impostazioni" />
+          <Stack.Screen name="tap-to-pay" />
         </Stack.Protected>
         {/* Il telefono: solo con VOIP AI. */}
         <Stack.Protected guard={fase === 'dentro' && telefono}>
@@ -112,8 +127,14 @@ export default function Radice() {
       <ProviderLingua>
         <ProviderAspetto>
           <ProviderApp>
-            <StatusBar style="auto" />
-            <ConLingua />
+            {/* Stripe Terminal (incasso con carta sui preventivi): il token lo da' il server Odoo. */}
+            <ProviderIncasso>
+              <>
+                <StatusBar style="auto" />
+                <ConLingua />
+                <PreparaTapToPay />
+              </>
+            </ProviderIncasso>
           </ProviderApp>
         </ProviderAspetto>
       </ProviderLingua>

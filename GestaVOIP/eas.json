@@ -11,7 +11,10 @@
       "env": {
         "GESTAVOIP_APS_ENV": "development"
       },
-      "channel": "development"
+      "channel": "development",
+      "ios": {
+        "image": "macos-tahoe-26.6-xcode-27.2"
+      }
     },
     "production": {
       "env": {
@@ -19,15 +22,30 @@
         "CARPLAY_ENTITLED": "1"
       },
       "android": {
-        "buildType": "app-bundle"
+        "buildType": "app-bundle",
+        "uploadDebugSymbols": true
       },
-      "channel": "production"
+      "channel": "production",
+      "ios": {
+        "image": "macos-tahoe-26.6-xcode-27.2",
+        "uploadDebugSymbols": true
+      },
+      "uploadSourceMaps": true
     }
   },
   "submit": {
     "production": {
       "android": {
         "track": "internal",
+        "releaseStatus": "completed"
+      },
+      "ios": {
+        "ascAppId": "6838846263"
+      }
+    },
+    "store": {
+      "android": {
+        "track": "production",
         "releaseStatus": "completed"
       },
       "ios": {

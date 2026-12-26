@@ -73,6 +73,10 @@ export const it = {
   'impostazioni.lineaCellulareSi': 'Le chiamate dall\'app partono dalla SIM: chi chiami vede il tuo numero di cellulare e la chiamata non finisce nel registro di Odoo. Gli interni dei colleghi restano su GestABLE.',
   'impostazioni.lineaCellulareNo': 'Spento: chiami con GestABLE, con il numero dell\'ufficio.',
   'impostazioni.disponibilitaErrore': 'Disponibilità',
+  'impostazioni.sempreDisponibile': 'Sempre disponibile sulla mia linea',
+  'impostazioni.sempreDisponibileTesto':
+    "Le chiamate al {numero} squillano anche fuori dagli orari d'ufficio. Se non rispondi, risponde l'assistente.",
+  'impostazioni.sempreDisponibileErrore': 'Linea diretta',
   'impostazioni.interno': 'Interno',
   'impostazioni.numeroDiretto': 'Numero diretto',
   'impostazioni.esciTitolo': 'Uscire da GestABLE?',
@@ -176,6 +180,10 @@ export const en: Record<keyof typeof it, string> = {
   'impostazioni.lineaCellulareSi': 'Calls made from the app go out on your SIM: the other person sees your mobile number and the call is not logged in Odoo. Colleagues\' extensions still use GestABLE.',
   'impostazioni.lineaCellulareNo': 'Off: you call with GestABLE, from the office number.',
   'impostazioni.disponibilitaErrore': 'Availability',
+  'impostazioni.sempreDisponibile': 'Always available on my line',
+  'impostazioni.sempreDisponibileTesto':
+    "Calls to {numero} ring outside office hours too. If you don't answer, the assistant does.",
+  'impostazioni.sempreDisponibileErrore': 'Direct line',
   'impostazioni.interno': 'Extension',
   'impostazioni.numeroDiretto': 'Direct number',
   'impostazioni.esciTitolo': 'Sign out of GestABLE?',

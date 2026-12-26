@@ -3,19 +3,43 @@
  */
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { Alert } from 'react-native'
+import { Alert, AppState } from 'react-native'
 import { t } from '../i18n'
-import { messaggioNonAutorizzato, messaggioNonVerificabile, verificaServer as autorizzato } from '../odoo/autorizzati'
+import { avvisoProva, messaggioNonAutorizzato, messaggioNonVerificabile, verificaServer as autorizzato } from '../odoo/autorizzati'
 import { accedi, accediDallaPagina, confermaCodice, dimenticaContesto, ErroreOdoo, esci, infoServer, infoSessione, sessioneAutomatica, type InfoServer, type Utente } from '../odoo/client'
 import { dimenticaMenu } from '../odoo/capacita'
+import { dimenticaProgetti } from '../odoo/progetti'
 import { conTelefono, dimenticaSessione, leggiSessione, salvaSessione, type Sessione } from '../odoo/sessione'
+import { chiamaNumero } from '../ui/chiama'
 import { segnalaErrore, utenteCrash } from '../ui/crash'
 import { telefono, type StatoTelefono } from './telefono'
 import { svuota as svuotaArchivio } from '../odoo/archivio'
 import { togliTelefono } from '../notifiche/push'
+import { pulisciNotificheLette } from '../notifiche/lette'
 import { ascolta, chiediSiri, prendiNumeroInAttesa } from '../../modules/gestable-nativo'
 
 type Fase = 'caricamento' | 'fuori' | 'dentro'
+
+/**
+ * Odoo chiude la sessione dopo 7 giorni in cui non e' stata rinnovata
+ * (`sessions.max_inactivity_seconds`, 604800 s) e il cookie scade insieme.
+ * Le schermate native dell'app non la rinnovano: lo fa solo
+ * /web/session/get_session_info (touch). Si chiama all'avvio e quando l'app
+ * torna davanti, al massimo ogni 12 ore.
+ */
+const RINNOVO_MS = 12 * 60 * 60 * 1000
+let ultimoRinnovo = 0
+
+function rinnovaSessione(server: string) {
+  if (Date.now() - ultimoRinnovo < RINNOVO_MS) {
+    return
+  }
+  ultimoRinnovo = Date.now()
+  // Senza rete si riprova al prossimo ritorno davanti.
+  infoSessione(server).catch(() => {
+    ultimoRinnovo = 0
+  })
+}
 
 type ValoreApp = {
   fase: Fase
@@ -39,6 +63,7 @@ export function ProviderApp({ children }: { children: ReactNode }) {
   const chiudiLocale = useCallback(async () => {
     await dimenticaSessione()
     dimenticaMenu()
+    dimenticaProgetti()
     dimenticaContesto()
     svuotaArchivio()
     setSessione(null)
@@ -61,6 +86,13 @@ export function ProviderApp({ children }: { children: ReactNode }) {
           if (vivo && esito === 'non-autorizzato') {
             void chiudiLocale()
             Alert.alert(t('accesso.serverNonAbilitato'), messaggioNonAutorizzato())
+          } else if (vivo && esito === 'autorizzato') {
+            // Prova gratuita agli ultimi giorni: un avviso al giorno, senza prezzi ne' link.
+            void avvisoProva(s.server).then((testo) => {
+              if (vivo && testo) {
+                Alert.alert(t('accesso.provaTitolo'), testo)
+              }
+            })
           }
         })
       }
@@ -69,6 +101,35 @@ export function ProviderApp({ children }: { children: ReactNode }) {
       vivo = false
     }
   }, [chiudiLocale])
+
+  // La sessione Odoo non deve scadere solo perche' si usano le schermate native.
+  useEffect(() => {
+    if (!sessione) {
+      return
+    }
+    rinnovaSessione(sessione.server)
+    pulisciNotificheLette(sessione.server).catch(() => undefined)
+    const sub = AppState.addEventListener('change', (stato) => {
+      if (stato === 'active') {
+        rinnovaSessione(sessione.server)
+        pulisciNotificheLette(sessione.server).catch(() => undefined)
+      }
+    })
+    return () => sub.remove()
+  }, [sessione])
+
+  // Senza VOIP AI Siri, Apple Intelligence e i Recenti del Telefono chiamano dalla SIM
+  // (e la chiamata finisce nei Recenti dell'app).
+  useEffect(() => {
+    if (!sessione || conTelefono(sessione)) {
+      return
+    }
+    const inAttesa = prendiNumeroInAttesa()
+    if (inAttesa) {
+      chiamaNumero(sessione, inAttesa)
+    }
+    return ascolta('onChiama', ({ numero }) => chiamaNumero(sessione, numero))
+  }, [sessione])
 
   // Il telefono si accende con la sessione e si spegne con lei.
   useEffect(() => {
@@ -116,7 +177,8 @@ export function ProviderApp({ children }: { children: ReactNode }) {
         // e' abilitato lo sa subito, senza digitare la password.
         const esito = await autorizzato(indirizzo)
         if (esito === 'non-autorizzato') {
-          throw new ErroreOdoo('server', messaggioNonAutorizzato())
+          // La schermata di accesso offre la prova gratuita.
+          throw new ErroreOdoo('licenza', messaggioNonAutorizzato())
         }
         if (esito === 'non-verificabile') {
           throw new ErroreOdoo('rete', messaggioNonVerificabile())

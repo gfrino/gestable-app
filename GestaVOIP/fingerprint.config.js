@@ -13,11 +13,7 @@
  * senza). Le build Android si fanno sempre con Firebase.
  */
 
-const PLUGIN_SOLO_ANDROID = ['./plugins/firebase-android']
-
-// Il tono di chiamata su iPhone (plugins/tono-chiamata-ios.js) aggiunge solo un file audio al bundle:
-// il codice JavaScript non lo usa, quindi build con e senza il file accettano gli stessi aggiornamenti.
-const PLUGIN_FUORI_IMPRONTA = [...PLUGIN_SOLO_ANDROID, './plugins/tono-chiamata-ios']
+const PLUGIN_FUORI_IMPRONTA = ['./plugins/firebase-android']
 
 function senzaFirebaseAndroid(testo) {
   const config = JSON.parse(testo)
@@ -38,8 +34,14 @@ function senzaFirebaseAndroid(testo) {
 /** @type {import('expo/fingerprint').Config} */
 module.exports = {
   sourceSkips: ['ExpoConfigVersions'],
+  // Il codice Swift delle azioni di Siri: lo copia nel progetto plugins/intenti-apple.js.
+  // Lo stesso per l'estensione delle notifiche (plugins/notifiche-ios.js).
+  extraSources: [
+    { type: 'dir', filePath: 'plugins/intenti', reasons: ['plugins/intenti-apple'] },
+    { type: 'dir', filePath: 'plugins/notifiche-ios', reasons: ['plugins/notifiche-ios'] },
+  ],
   // .easignore decide solo cosa caricare su EAS (serve a portarci google-services.json).
-  ignorePaths: ['plugins/firebase-android.js', 'plugins/tono-chiamata-ios.js', '.easignore', '../.easignore'],
+  ignorePaths: ['plugins/firebase-android.js', '.easignore', '../.easignore'],
   fileHookTransform: (source, chunk) => {
     if (source.type === 'contents' && source.id === 'expoConfig' && typeof chunk === 'string') {
       return senzaFirebaseAndroid(chunk)

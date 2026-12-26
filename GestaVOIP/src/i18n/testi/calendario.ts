@@ -87,6 +87,7 @@ export const it = {
 
   // Modulo nuovo / modifica
   'calendario.modificaTitolo': 'Modifica',
+  'calendario.durata': 'Durata',
   'calendario.durata30': '30 min',
   'calendario.durata60': '1 h',
   'calendario.durata90': '1 h 30',
@@ -130,6 +131,8 @@ export const it = {
   'calendario.luogo': 'Luogo',
   'calendario.nessuna': 'Nessuna',
   'calendario.altroLink': 'Altro link',
+  'calendario.meetAlSalvataggio': 'Il link Google Meet viene creato al salvataggio.',
+  'calendario.entraMeet': 'Entra in Google Meet',
   'calendario.linkVideo': 'Link della videochiamata',
   'calendario.ripetizione': 'Ripetizione',
   'calendario.siRipete': 'Si ripete',
@@ -255,6 +258,7 @@ export const en: Record<keyof typeof it, string> = {
   'calendario.ordinaleUltimo': 'last',
 
   'calendario.modificaTitolo': 'Edit event',
+  'calendario.durata': 'Duration',
   'calendario.durata30': '30 min',
   'calendario.durata60': '1 hr',
   'calendario.durata90': '1.5 hr',
@@ -298,6 +302,8 @@ export const en: Record<keyof typeof it, string> = {
   'calendario.luogo': 'Location',
   'calendario.nessuna': 'None',
   'calendario.altroLink': 'Other link',
+  'calendario.meetAlSalvataggio': 'The Google Meet link is created when you save.',
+  'calendario.entraMeet': 'Join Google Meet',
   'calendario.linkVideo': 'Video call link',
   'calendario.ripetizione': 'Repeat',
   'calendario.siRipete': 'Repeats',

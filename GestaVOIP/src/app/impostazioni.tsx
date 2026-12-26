@@ -4,7 +4,7 @@
  */
 
 import * as Application from 'expo-application'
-import { useFocusEffect } from 'expo-router'
+import { router, useFocusEffect } from 'expo-router'
 import * as Updates from 'expo-updates'
 import { useCallback, useState } from 'react'
 import Ionicons from '@expo/vector-icons/Ionicons'
@@ -33,7 +33,10 @@ import {
 } from '../ui/Aspetto'
 import { useDisponibili } from '../ui/disponibili'
 import { Pulsante } from '../ui/Pulsante'
+import { MarchioOperatore } from '../ui/MarchioOperatore'
 import { Testata } from '../ui/Testata'
+import { etichettaTapToPay, SimboloTapToPay } from '../ui/vendite/PulsanteTapToPay'
+import { useTapToPay } from '../ui/vendite/TapToPay'
 import { raggio, spazio, useColori, type Colori } from '../ui/tema'
 
 function Riga({ titolo, testo, children, c }: { titolo: string; testo?: string; children?: React.ReactNode; c: Colori }) {
@@ -61,6 +64,7 @@ function aggiornamento(): string {
 export default function Impostazioni() {
   const c = useColori()
   const { sessione, esci } = useApp()
+  const tap = useTapToPay()
   const { disponibile, lineaCellulare } = useTelefono()
   const { scelta, cambia } = useLingua()
   const { aspetto, cambia: cambiaAspetto } = useAspetto()
@@ -69,7 +73,7 @@ export default function Impostazioni() {
   const disponibili = useDisponibili()
   const [pref, setPref] = useState<Preferenze | null>(null)
   const [uscita, setUscita] = useState(false)
-  // Notifiche dei messaggi: solo iPhone e solo se il server ha il modulo GestABLE.
+  // Notifiche dei messaggi: solo se il server ha il modulo GestABLE.
   const [notifiche, setNotifiche] = useState<Permesso | 'senza-modulo' | null>(null)
 
   const leggiNotifiche = useCallback(async () => {
@@ -116,6 +120,17 @@ export default function Impostazioni() {
     } catch (e) {
       // L'ultimo del centralino non puo' togliersi: il server spiega perche'.
       Alert.alert(t('impostazioni.centralinoErrore'), e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  async function sempreDisponibile(valore: boolean) {
+    if (!sessione) {
+      return
+    }
+    try {
+      setPref(await preferenze(sessione.server, { direct_always: valore }))
+    } catch (e) {
+      Alert.alert(t('impostazioni.sempreDisponibileErrore'), e instanceof Error ? e.message : String(e))
     }
   }
 
@@ -242,6 +257,23 @@ export default function Impostazioni() {
                   trackColor={{ true: c.primario }}
                 />
               </Riga>
+              {/* Solo con una linea diretta, e solo se il server conosce l'impostazione. */}
+              {pref?.direct_number && pref.direct_always !== undefined ? (
+                <>
+                  <View style={[s.sep, { backgroundColor: c.bordo }]} />
+                  <Riga
+                    c={c}
+                    titolo={t('impostazioni.sempreDisponibile')}
+                    testo={t('impostazioni.sempreDisponibileTesto', { numero: pref.direct_number })}
+                  >
+                    <Switch
+                      value={pref.direct_always}
+                      onValueChange={sempreDisponibile}
+                      trackColor={{ true: c.primario }}
+                    />
+                  </Riga>
+                </>
+              ) : null}
             </View>
 
             <View style={scheda}>
@@ -397,6 +429,20 @@ export default function Impostazioni() {
         </View>
         <Text style={[s.nota, { color: c.testo3 }]}>{t('impostazioni.schedeTesto')}</Text>
 
+        {tap.info?.enabled ? (
+          <View style={scheda}>
+            <Pressable
+              onPress={() => router.push('/tap-to-pay')}
+              accessibilityRole="button"
+              style={({ pressed }) => ({ backgroundColor: pressed ? c.superficie2 : 'transparent' })}
+            >
+              <Riga c={c} titolo={etichettaTapToPay()} testo={t('tap.impostazioniTesto')}>
+                <SimboloTapToPay size={24} color={c.testo} />
+              </Riga>
+            </Pressable>
+          </View>
+        ) : null}
+
         <View style={scheda}>
           <Pressable
             onPress={() => void Linking.openURL(URL_PROPOSTE[lingua()])}
@@ -424,6 +470,11 @@ export default function Impostazioni() {
           GestABLE {Application.nativeApplicationVersion || ''} ({Application.nativeBuildVersion || ''})
           {aggiornamento()}
         </Text>
+        {telefonoAttivo ? (
+          <View style={s.marchio}>
+            <MarchioOperatore colore={c.testo3} altezza={18} />
+          </View>
+        ) : null}
       </ScrollView>
     </SafeAreaView>
   )
@@ -498,6 +549,7 @@ const s = StyleSheet.create({
   sep: { height: StyleSheet.hairlineWidth, marginLeft: spazio.l },
   sezione: { fontSize: 13, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.4, marginBottom: -spazio.s, marginLeft: spazio.xs },
   versione: { textAlign: 'center', fontSize: 12, marginTop: spazio.s },
+  marchio: { alignItems: 'center', marginTop: spazio.s },
   nota: { fontSize: 13, marginTop: -spazio.s, marginHorizontal: spazio.xs },
   colori: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: spazio.l, paddingHorizontal: spazio.m },
   colore: { alignItems: 'center', gap: 6, flex: 1 },

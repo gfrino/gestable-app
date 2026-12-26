@@ -15,6 +15,7 @@ import {
   descriviRipetizione,
   dettaglioEvento,
   eliminaEvento,
+  eMeet,
   etichettaStato,
   opzioniEvento,
   oraBreve,
@@ -223,7 +224,7 @@ export default function Appuntamento() {
             >
               <Ionicons name="videocam" size={20} color={c.primarioTesto} />
               <Text style={[s.videoTesto, { color: c.primarioTesto }]} numberOfLines={1}>
-                {t('calendario.entraVideo')}
+                {t(eMeet(e.video) ? 'calendario.entraMeet' : 'calendario.entraVideo')}
               </Text>
             </Pressable>
           ) : null}

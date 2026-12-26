@@ -35,3 +35,18 @@ export function oreMinuti(ore: number): string {
   const tot = Math.round(ore * 60)
   return `${Math.floor(tot / 60)}:${String(tot % 60).padStart(2, '0')}`
 }
+
+/** «1:30», «1,5» o «90m» → ore decimali. */
+export function leggiOre(testo: string): number {
+  const x = testo.trim().toLowerCase()
+  const hm = /^(\d+):(\d{1,2})$/.exec(x)
+  if (hm) {
+    return Number(hm[1]) + Number(hm[2]) / 60
+  }
+  const min = /^(\d+)\s*m/.exec(x)
+  if (min) {
+    return Number(min[1]) / 60
+  }
+  const n = parseFloat(x.replace(',', '.'))
+  return Number.isFinite(n) ? n : 0
+}

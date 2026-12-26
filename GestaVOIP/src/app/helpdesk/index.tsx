@@ -2,16 +2,17 @@
  * Helpdesk: i ticket divisi in schede (Miei, una per ogni collega che ha
  * ticket aperti assegnati, Da assegnare, Aperti, Chiusi) con il numero
  * accanto, ricerca per titolo, cliente o numero, e il + per aprirne uno nuovo.
+ * Aperto dalla scheda di un contatto (parametro «cliente») mostra i suoi ticket.
  */
 
 import Ionicons from '@expo/vector-icons/Ionicons'
-import { useFocusEffect, useRouter } from 'expo-router'
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { t, tn } from '../../i18n'
 import { leggi, scrivi } from '../../odoo/archivio'
-import { conteggi, tickets, type Conteggi, type Filtro, type Ticket } from '../../odoo/helpdesk'
+import { conteggi, tickets, ticketsCliente, type Conteggi, type Filtro, type Ticket } from '../../odoo/helpdesk'
 import { urlAvatar } from '../../odoo/lavoro'
 import { Caricamento } from '../../ui/Caricamento'
 import { Avatar } from '../../ui/Avatar'
@@ -41,12 +42,14 @@ function rileggi(l: Ticket[] | null): Ticket[] | null {
 export default function SchermataHelpdesk() {
   const c = useColori()
   const router = useRouter()
+  const param = useLocalSearchParams<{ cliente?: string; clienteNome?: string }>()
+  const cliente = param.cliente ? Number(param.cliente) : 0
   const { sessione } = useApp()
   const server = sessione?.server || ''
   const uid = sessione?.utente.uid || 0
   const [filtro, setFiltro] = useState<Filtro>('miei')
   const [testo, setTesto] = useState('')
-  const [lista, setLista] = useState<Ticket[] | null>(() => rileggi(leggi<Ticket[]>(server, uid, 'helpdesk-miei')))
+  const [lista, setLista] = useState<Ticket[] | null>(() => (cliente ? null : rileggi(leggi<Ticket[]>(server, uid, 'helpdesk-miei'))))
   const [numeri, setNumeri] = useState<Conteggi | null>(() => leggi<Conteggi>(server, uid, 'helpdesk-conteggi'))
   // Il collega scelto resta tra le schede anche quando non ha piu' ticket aperti.
   const [scelto, setScelto] = useState<{ id: number; nome: string } | null>(null)
@@ -60,6 +63,14 @@ export default function SchermataHelpdesk() {
     }
     const n = ++richiesta.current
     try {
+      if (cliente) {
+        const r = await ticketsCliente(server, cliente)
+        if (n === richiesta.current) {
+          setLista(r)
+          setErrore('')
+        }
+        return
+      }
       const [r, conti] = await Promise.all([tickets(server, uid, filtro, testo), testo ? Promise.resolve(null) : conteggi(server, uid)])
       if (n !== richiesta.current) {
         return
@@ -78,7 +89,7 @@ export default function SchermataHelpdesk() {
         setErrore(e instanceof Error ? e.message : String(e))
       }
     }
-  }, [server, uid, filtro, testo])
+  }, [server, uid, filtro, testo, cliente])
 
   useFocusEffect(
     useCallback(() => {
@@ -126,11 +137,11 @@ export default function SchermataHelpdesk() {
   return (
     <SafeAreaView style={[s.pagina, { backgroundColor: c.sfondo }]} edges={['top', 'left', 'right']}>
       <Testata
-        titolo={t('helpdesk.titolo')}
+        titolo={cliente && param.clienteNome ? t('schede.perCliente', { nome: param.clienteNome }) : t('helpdesk.titolo')}
         sottotitolo={lista ? tn('helpdesk.conta', lista.length) : undefined}
         destra={
           <Pressable
-            onPress={() => router.push('/helpdesk/nuovo')}
+            onPress={() => router.push(cliente ? { pathname: '/helpdesk/nuovo', params: { cliente: String(cliente), clienteNome: param.clienteNome || '' } } : '/helpdesk/nuovo')}
             hitSlop={10}
             style={({ pressed }) => [s.tasto, { backgroundColor: pressed ? c.primarioTenue : 'transparent' }]}
             accessibilityRole="button"
@@ -141,6 +152,7 @@ export default function SchermataHelpdesk() {
         }
       />
 
+      {cliente ? null : (
       <View style={[s.cerca, { backgroundColor: c.superficie, borderColor: c.bordo }]}>
         <Ionicons name="search" size={18} color={c.testo3} />
         <TextInput
@@ -154,7 +166,9 @@ export default function SchermataHelpdesk() {
           clearButtonMode="while-editing"
         />
       </View>
+      )}
 
+      {cliente ? null : (
       <View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.schede}>
           {schede.map(({ filtro: f, nome, numero: n, collega }) => {
@@ -182,6 +196,7 @@ export default function SchermataHelpdesk() {
           })}
         </ScrollView>
       </View>
+      )}
 
       {errore && !lista ? (
         <Text style={[s.errore, { color: c.rosso }]}>{errore}</Text>
@@ -194,7 +209,7 @@ export default function SchermataHelpdesk() {
           contentContainerStyle={{ paddingBottom: spazio.xxl, paddingTop: spazio.xs }}
           keyboardDismissMode="on-drag"
           refreshControl={<RefreshControl refreshing={ricarica} onRefresh={tiraGiu} tintColor={c.primario} />}
-          ListEmptyComponent={<StatoVuoto icona="file-tray-outline" titolo={t('helpdesk.vuoto')} testo={t('helpdesk.vuotoTesto')} />}
+          ListEmptyComponent={<StatoVuoto icona="file-tray-outline" titolo={t('helpdesk.vuoto')} testo={cliente ? undefined : t('helpdesk.vuotoTesto')} />}
           renderItem={({ item }) => (
             <Pressable
               onPress={() => router.push({ pathname: '/helpdesk/[id]', params: { id: String(item.id) } })}

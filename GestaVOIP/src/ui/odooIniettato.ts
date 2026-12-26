@@ -1,10 +1,11 @@
 /**
  * JavaScript che l'app mette dentro la pagina di Odoo.
  *
- * - PRIMA del caricamento: il softphone web di VOIP AI non deve collegarsi a
- *   Twilio dentro l'app (il telefono e' l'app: sarebbe un secondo telefono
- *   sullo stesso iPhone). I WebSocket verso twilio.com restano finti e muti:
- *   nessun errore a video, nessuna registrazione.
+ * - PRIMA del caricamento: il softphone web di VOIP AI non deve collegarsi al
+ *   centralino dentro l'app (il telefono e' l'app: sarebbe un secondo telefono
+ *   sullo stesso iPhone). I WebSocket verso twilio.com e quelli SIP verso
+ *   Asterisk (protocollo «sip», /voipai/ws) restano finti e muti: nessun
+ *   errore a video, nessuna registrazione.
  * - DOPO: niente barra in alto di Odoo (le sue funzioni sono nel menu e nella
  *   barra dell'app) e la home: la griglia delle app di questo Odoo, presa dal
  *   menu di Odoo stesso, con icone e ricerca.
@@ -31,7 +32,8 @@ export const PRIMA_DEL_CARICAMENTO = `
   Muto.prototype.removeEventListener = function () {};
   Muto.prototype.dispatchEvent = function () { return false; };
   function Filtrato(url, protocolli) {
-    if (/twilio\\.com/i.test(String(url))) { return new Muto(); }
+    var sip = protocolli === 'sip' || (Array.isArray(protocolli) && protocolli.indexOf('sip') >= 0);
+    if (sip || /twilio\\.com|\\/voipai\\/ws/i.test(String(url))) { return new Muto(); }
     return protocolli === undefined ? new Vero(url) : new Vero(url, protocolli);
   }
   Filtrato.prototype = Vero.prototype;

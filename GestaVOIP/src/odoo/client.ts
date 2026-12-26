@@ -10,7 +10,7 @@
 import { t } from '../i18n'
 
 /** occupato = Odoo si sta riavviando o e' sovraccarico (502/503/504 dal proxy): passa da solo. */
-export type TipoErrore = 'sessione' | 'rete' | 'server' | 'occupato' | 'accesso' | 'modulo' | 'codice'
+export type TipoErrore = 'sessione' | 'rete' | 'server' | 'occupato' | 'accesso' | 'modulo' | 'codice' | 'licenza'
 
 export class ErroreOdoo extends Error {
   tipo: TipoErrore
@@ -25,6 +25,11 @@ export class ErroreOdoo extends Error {
 }
 
 const TIMEOUT_MS = 15_000
+/**
+ * Con un file da caricare o da passare a WhatsApp: con poca rete 15 secondi non
+ * bastano, e un video Odoo lo converte e lo carica su WhatsApp prima di rispondere.
+ */
+export const TIMEOUT_INVIO_MS = 200_000
 
 /** Da quello che l'operatore digita a un indirizzo pulito. */
 export function normalizzaIndirizzo(testo: string): string {
@@ -44,9 +49,10 @@ export async function rpc<T>(
   base: string,
   percorso: string,
   params: Record<string, unknown> = {},
+  attesa = TIMEOUT_MS,
 ): Promise<T> {
   const controllo = new AbortController()
-  const timer = setTimeout(() => controllo.abort(), TIMEOUT_MS)
+  const timer = setTimeout(() => controllo.abort(), attesa)
   let risposta: Response
   try {
     risposta = await fetch(`${base}${percorso}`, {
@@ -402,8 +408,9 @@ export async function callKw<T>(
   method: string,
   args: unknown[] = [],
   kwargs: Record<string, unknown> = {},
+  attesa = TIMEOUT_MS,
 ): Promise<T> {
   const ctx = await contesto(base)
   const conContesto = ctx ? { ...kwargs, context: { ...ctx, ...((kwargs.context as Record<string, unknown>) || {}) } } : kwargs
-  return rpc<T>(base, `/web/dataset/call_kw/${model}/${method}`, { model, method, args, kwargs: conContesto })
+  return rpc<T>(base, `/web/dataset/call_kw/${model}/${method}`, { model, method, args, kwargs: conContesto }, attesa)
 }

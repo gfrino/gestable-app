@@ -1,7 +1,10 @@
 {
-  "platforms": ["apple"],
+  "platforms": ["apple", "android"],
   "apple": {
     "modules": ["GestableNativoModule"],
     "appDelegateSubscribers": ["GestableAppDelegateSubscriber"]
+  },
+  "android": {
+    "modules": ["expo.modules.gestablenativo.GestableNativoModule"]
   }
 }
