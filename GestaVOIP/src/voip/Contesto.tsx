@@ -8,6 +8,7 @@ import { t } from '../i18n'
 import { avvisoProva, messaggioNonAutorizzato, messaggioNonVerificabile, verificaServer as autorizzato } from '../odoo/autorizzati'
 import { accedi, accediDallaPagina, confermaCodice, dimenticaContesto, ErroreOdoo, esci, infoServer, infoSessione, sessioneAutomatica, type InfoServer, type Utente } from '../odoo/client'
 import { dimenticaMenu } from '../odoo/capacita'
+import { dimenticaProgetti } from '../odoo/progetti'
 import { conTelefono, dimenticaSessione, leggiSessione, salvaSessione, type Sessione } from '../odoo/sessione'
 import { chiamaNumero } from '../ui/chiama'
 import { segnalaErrore, utenteCrash } from '../ui/crash'
@@ -62,6 +63,7 @@ export function ProviderApp({ children }: { children: ReactNode }) {
   const chiudiLocale = useCallback(async () => {
     await dimenticaSessione()
     dimenticaMenu()
+    dimenticaProgetti()
     dimenticaContesto()
     svuotaArchivio()
     setSessione(null)

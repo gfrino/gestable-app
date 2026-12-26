@@ -78,6 +78,10 @@ function Navigazione() {
           <Stack.Screen name="password/index" />
           <Stack.Screen name="password/[id]" />
           <Stack.Screen name="password/modifica" options={{ presentation: 'modal' }} />
+          <Stack.Screen name="progetti/index" />
+          <Stack.Screen name="progetti/[id]" />
+          <Stack.Screen name="progetti/progetto/[id]" />
+          <Stack.Screen name="progetti/nuova" options={{ presentation: 'modal' }} />
           <Stack.Screen name="fp/index" />
           <Stack.Screen name="fp/elenco" />
           <Stack.Screen name="fp/[id]" />
