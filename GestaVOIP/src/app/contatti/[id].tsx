@@ -287,12 +287,12 @@ export default function SchedaContattoSchermata() {
           >
             <Avatar url={urlAvatar(server, MODELLO, v.parent_id.id)} nome={v.parent_id.nome} icona="business" logo lato={40} />
             <View style={{ flex: 1 }}>
-              <Text style={[s.voceEtichetta, { color: c.testo2 }]}>{t('schede.azienda')}</Text>
-              <Text style={[s.aziendaNome, { color: c.testo }]} numberOfLines={2}>
+              <Text style={[s.aziendaEtichetta, { color: c.testo3 }]}>{t('schede.azienda')}</Text>
+              <Text style={[s.aziendaNome, { color: c.testo }]} numberOfLines={1}>
                 {v.parent_id.nome}
               </Text>
             </View>
-            <Ionicons name="chevron-forward" size={18} color={c.testo3} />
+            <Ionicons name="chevron-forward" size={16} color={c.testo3} />
           </Pressable>
         ) : !azienda && ha('parent_id') ? (
           <Pressable
@@ -506,10 +506,11 @@ const s = StyleSheet.create({
   eroeTesto: { flex: 1, alignItems: 'flex-start', gap: 4 },
   nome: { fontSize: 26, fontWeight: '800', letterSpacing: -0.3, alignSelf: 'stretch', textAlign: 'left' },
   funzione: { fontSize: 15 },
-  azienda: { flexDirection: 'row', alignItems: 'center', gap: spazio.m, padding: spazio.m, borderRadius: raggio.l, borderWidth: 1 },
-  aziendaNome: { fontSize: 16, fontWeight: '700', marginTop: 1 },
+  azienda: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6, paddingHorizontal: spazio.m, borderRadius: raggio.l, borderWidth: 1 },
+  aziendaEtichetta: { fontSize: 10, fontWeight: '600' },
+  aziendaNome: { fontSize: 13, fontWeight: '600' },
   collega: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spazio.s, minHeight: 44, borderRadius: raggio.l, borderWidth: 1, borderStyle: 'dashed' },
-  collegaTesto: { fontSize: 15, fontWeight: '600' },
+  collegaTesto: { fontSize: 13, fontWeight: '600' },
   azioni: { flexDirection: 'row', gap: spazio.s },
   azione: { flex: 1, alignItems: 'center', gap: 4, paddingVertical: 12, borderRadius: raggio.l, borderWidth: 1 },
   azioneTesto: { fontSize: 12, fontWeight: '600' },
