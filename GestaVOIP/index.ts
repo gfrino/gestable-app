@@ -6,6 +6,8 @@ import { RadiceAuto } from './src/auto/RadiceAuto'
 import { RadiceChiamate } from './src/voip/avvioChiamate'
 // Android: il task delle notifiche di chiamata va definito all'avvio, anche ad app chiusa.
 import './src/voip/compitoChiamata'
+// iPhone: il task che toglie le notifiche delle chat lette al computer.
+import './src/notifiche/lette'
 
 // CarPlay: avviata dalla scena dell'auto (plugins/carplay-siri.js), anche ad app chiusa.
 AppRegistry.registerComponent('GestableAuto', () => RadiceAuto)

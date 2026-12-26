@@ -84,6 +84,7 @@ import { AURORA, AURORA_CHIARA } from '../../ui/odooIniettato'
 import { colleghi } from '../../voip/api'
 import { segnalaErrore } from '../../ui/crash'
 import { quandoArriva, segnaChatAperta } from '../../notifiche/push'
+import { togliNotificheChat } from '../../notifiche/lette'
 import { ErroreOdoo } from '../../odoo/client'
 import { htmlDaTesto, oraBreve, posizioneDaHtml, testoDaHtml } from '../../odoo/testo'
 import type { VoceMenu } from '../../ui/MenuAzioni'
@@ -267,6 +268,7 @@ export default function Conversazione() {
         segnaLetta(server, canale, ultimo)
           .then(aggiorna)
           .catch(() => undefined)
+        togliNotificheChat(canale, ultimo).catch(() => undefined)
       }
     } catch (e) {
       segnalaErrore(new Error(dettaglio(e)), 'chat: aggiornamento')

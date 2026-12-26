@@ -54,6 +54,8 @@ export type DatiNotifica = {
   name?: string
   /** Notifica locale dell'app (es. Tap to Pay): la schermata da aprire. */
   url?: string
+  /** «gestable_read»: notifica silenziosa, una chat letta altrove (vedi lette.ts). */
+  type?: string
 }
 
 export function pushDisponibile(): boolean {
@@ -140,6 +142,8 @@ export async function registraTelefono(server: string): Promise<boolean> {
     platform: Platform.OS,
     label: Device.modelName || Device.deviceName || '',
     app_version: Application.nativeApplicationVersion || '',
+    // Questa app toglie le notifiche delle chat lette al computer (lette.ts).
+    read_sync: true,
   })
   if (r.status !== 'success') {
     throw new Error(r.message || 'register')
@@ -188,6 +192,11 @@ export function quandoArriva(fn: (dati: DatiNotifica) => void): () => void {
   }
 }
 
+/** Una notizia per le schermate aperte (es. chat letta altrove). */
+export function avvisaAscoltatori(d: DatiNotifica): void {
+  ascoltatori.forEach((fn) => fn(d))
+}
+
 function dati(n: { request: { content: { data?: unknown } } }): DatiNotifica {
   return (n.request.content.data || {}) as DatiNotifica
 }
@@ -196,7 +205,11 @@ if (N) {
   N.setNotificationHandler({
     handleNotification: async (n) => {
       const d = dati(n)
-      ascoltatori.forEach((fn) => fn(d))
+      if (d.type === 'gestable_read') {
+        // Silenziosa: ci pensa il task.
+        return { shouldShowBanner: false, shouldShowList: false, shouldPlaySound: false, shouldSetBadge: false }
+      }
+      avvisaAscoltatori(d)
       const stessaChat = d.model === 'discuss.channel' && !!d.res_id && d.res_id === chatAperta
       return { shouldShowBanner: !stessaChat, shouldShowList: !stessaChat, shouldPlaySound: !stessaChat, shouldSetBadge: false }
     },

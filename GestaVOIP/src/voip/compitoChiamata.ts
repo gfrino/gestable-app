@@ -5,9 +5,11 @@
  *
  * La notifica di Expo porta i dati di Odoo come JSON in `dataString`:
  * {"type":"voipai_call","call_id",…} o {"type":"voipai_cancel","call_id",…}.
+ * Arriva qui anche «gestable_read», una chat letta al computer (notifiche/lette.ts).
  */
 
 import { Platform } from 'react-native'
+import { chatLetta, suChatLetta } from '../notifiche/lette'
 import { segnalaErrore } from '../ui/crash'
 import { avviaDaSalvato } from './avvioChiamate'
 import { telefono, type DatiNotifica } from './telefono'
@@ -40,6 +42,11 @@ if (Platform.OS === 'android') {
         return
       }
       const dati = leggiDati((data as { data?: unknown } | undefined)?.data)
+      const letta = chatLetta(dati)
+      if (letta) {
+        await suChatLetta(letta).catch((e: unknown) => segnalaErrore(e, 'chat letta altrove'))
+        return
+      }
       if (!dati || (dati.type !== 'voipai_call' && dati.type !== 'voipai_cancel')) {
         return
       }

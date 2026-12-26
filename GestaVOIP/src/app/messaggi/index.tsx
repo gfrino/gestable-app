@@ -7,7 +7,7 @@
 
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
-import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native'
+import { AppState, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { t } from '../../i18n'
 import {
@@ -29,6 +29,7 @@ import { StatoVuoto } from '../../ui/StatoVuoto'
 import { Testata } from '../../ui/Testata'
 import { raggio, spazio, useColori } from '../../ui/tema'
 import { useApp } from '../../voip/Contesto'
+import { quandoArriva } from '../../notifiche/push'
 import { leggi, scrivi } from '../../odoo/archivio'
 import { Caricamento } from '../../ui/Caricamento'
 import { VERDE_WHATSAPP } from '../../ui/BadgeWhatsapp'
@@ -97,12 +98,23 @@ export default function Messaggi() {
     }
   }, [server, uid])
 
-  // Si aggiorna quando si torna qui e ogni 20 secondi mentre e' aperta.
+  // Si aggiorna quando si torna qui, ogni 20 secondi mentre e' aperta e subito quando
+  // arriva un messaggio, una chat si legge al computer o si torna nell'app.
   useFocusEffect(
     useCallback(() => {
       void carica()
       const timer = setInterval(() => void carica(), 20_000)
-      return () => clearInterval(timer)
+      const arrivo = quandoArriva(() => void carica())
+      const stato = AppState.addEventListener('change', (adesso) => {
+        if (adesso === 'active') {
+          void carica()
+        }
+      })
+      return () => {
+        clearInterval(timer)
+        arrivo()
+        stato.remove()
+      }
     }, [carica]),
   )
 

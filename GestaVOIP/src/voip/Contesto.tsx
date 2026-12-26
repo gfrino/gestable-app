@@ -14,6 +14,7 @@ import { segnalaErrore, utenteCrash } from '../ui/crash'
 import { telefono, type StatoTelefono } from './telefono'
 import { svuota as svuotaArchivio } from '../odoo/archivio'
 import { togliTelefono } from '../notifiche/push'
+import { pulisciNotificheLette } from '../notifiche/lette'
 import { ascolta, chiediSiri, prendiNumeroInAttesa } from '../../modules/gestable-nativo'
 
 type Fase = 'caricamento' | 'fuori' | 'dentro'
@@ -105,9 +106,11 @@ export function ProviderApp({ children }: { children: ReactNode }) {
       return
     }
     rinnovaSessione(sessione.server)
+    pulisciNotificheLette(sessione.server).catch(() => undefined)
     const sub = AppState.addEventListener('change', (stato) => {
       if (stato === 'active') {
         rinnovaSessione(sessione.server)
+        pulisciNotificheLette(sessione.server).catch(() => undefined)
       }
     })
     return () => sub.remove()
