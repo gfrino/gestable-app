@@ -14,7 +14,6 @@ import {
   AppState,
   Clipboard,
   FlatList,
-  Image,
   KeyboardAvoidingView,
   Linking,
   Platform,
@@ -32,6 +31,7 @@ import { PannelloAllegati } from '../../ui/allegati/PannelloAllegati'
 import { StrisciaAllegati } from '../../ui/allegati/StrisciaAllegati'
 import { useAllegati } from '../../ui/allegati/useAllegati'
 import { BarraRisposta, Citazione, riassunto } from '../../ui/chat/Citazione'
+import { FotoBolla, useLarghezzaFoto } from '../../ui/chat/FotoBolla'
 import { MenuMessaggio } from '../../ui/chat/MenuMessaggio'
 import { ScorriPerRispondere } from '../../ui/chat/ScorriPerRispondere'
 import { SchedaLink, TestoMessaggio } from '../../ui/chat/TestoMessaggio'
@@ -176,6 +176,7 @@ export default function Conversazione() {
   const caricati = useRef(new Map<string, number>())
   const inChiamata = !!useTelefono().chiamata
   const lista = useRef<FlatList<MessaggioChat>>(null)
+  const larghezzaFoto = useLarghezzaFoto()
   const server = sessione?.server || ''
   const uid = sessione?.utente.uid || 0
 
@@ -835,6 +836,20 @@ export default function Conversazione() {
               const posizione = posizioneDaHtml(item.testo)
               const scheda = posizione ? undefined : schede.get(item.id)
               const tieni = (y: number) => apriMenu(item, y)
+              const conAutore = !item.mio && !stessoAutore && tipo !== 'chat' && !(wa && !wa.gruppo)
+              // Le foto riempiono la bolla, con il testo sotto; senza altro, l'ora sta sulla foto.
+              const immagini = item.allegati.filter((a) => a.tipo.startsWith('image/'))
+              const altriFile = item.allegati.filter((a) => !a.tipo.startsWith('image/'))
+              const conFoto = immagini.some((a) => !adesivo(a))
+              const inCima = !conAutore && !item.citato
+              const soloFoto =
+                immagini.length > 0 &&
+                !adesivo(immagini[immagini.length - 1]) &&
+                !altriFile.length &&
+                !posizione &&
+                !scheda &&
+                !item.illeggibile &&
+                !testoDaHtml(item.testo).trim()
               return (
                 <View>
                   {nuovoGiorno ? (
@@ -848,13 +863,14 @@ export default function Conversazione() {
                       onLongPress={(e) => tieni(e.nativeEvent.pageY)}
                       style={[
                         s.bolla,
+                        conFoto && { width: larghezzaFoto },
                         item.mio
                           ? { backgroundColor: c.primario, borderBottomRightRadius: 6 }
                           : { backgroundColor: c.superficie, borderBottomLeftRadius: 6, borderColor: c.bordo, borderWidth: StyleSheet.hairlineWidth },
                         item.id === evidenza && { outlineColor: c.ambra, outlineWidth: 3, outlineStyle: 'solid' },
                       ]}
                     >
-                      {!item.mio && !stessoAutore && tipo !== 'chat' && !(wa && !wa.gruppo) ? (
+                      {conAutore ? (
                         <Text
                           style={[s.autore, { color: c.primario }]}
                           numberOfLines={1}
@@ -873,6 +889,28 @@ export default function Conversazione() {
                           tieni={tieni}
                         />
                       ) : null}
+                      {immagini.map((a, i) => {
+                        const prima = i === 0
+                        const ultima = i === immagini.length - 1
+                        return (
+                          <FotoBolla
+                            key={a.id}
+                            id={a.id}
+                            uri={urlImmagineAllegato(server, a.id)}
+                            adesivo={adesivo(a)}
+                            mio={item.mio}
+                            larghezza={larghezzaFoto}
+                            stile={[
+                              s.foto,
+                              { marginTop: prima ? (inCima ? -9 : 4) : 2, marginBottom: ultima ? (soloFoto ? -7 : 7) : 0 },
+                              prima && inCima && s.fotoInCima,
+                              ultima && soloFoto && (item.mio ? s.fotoInFondoMia : s.fotoInFondoAltri),
+                            ]}
+                            tocca={() => setFoto(a)}
+                            tieni={tieni}
+                          />
+                        )
+                      })}
                       {scheda ? (
                         <SchedaLink
                           anteprima={scheda}
@@ -907,23 +945,8 @@ export default function Conversazione() {
                           {t('lavoro.chat.illeggibile')}
                         </Text>
                       ) : null}
-                      {item.allegati.map((a) =>
-                        a.tipo.startsWith('image/') ? (
-                          <Pressable
-                            key={a.id}
-                            onPress={() => setFoto(a)}
-                            onLongPress={(e) => tieni(e.nativeEvent.pageY)}
-                            accessibilityRole="imagebutton"
-                            accessibilityLabel={t('lavoro.chat.foto')}
-                            style={s.fotoTocco}
-                          >
-                            <Image
-                              source={{ uri: urlImmagineAllegato(server, a.id, 600) }}
-                              style={[s.foto, { backgroundColor: item.mio ? 'rgba(255,255,255,0.18)' : c.superficie2 }]}
-                              resizeMode="cover"
-                            />
-                          </Pressable>
-                        ) : a.tipo.startsWith('audio/') ? (
+                      {altriFile.map((a) =>
+                        a.tipo.startsWith('audio/') ? (
                           <BollaVocale
                             key={a.id}
                             ascolto={ascolto?.id === a.id && !inChiamata ? ascolto : null}
@@ -949,8 +972,8 @@ export default function Conversazione() {
                           </Pressable>
                         ),
                       )}
-                      <View style={s.piede}>
-                        <Text style={[s.ora, { color: item.mio ? c.primarioTesto : c.testo3 }]}>
+                      <View style={[s.piede, soloFoto && s.piedeSuFoto]} pointerEvents={soloFoto ? 'none' : 'auto'}>
+                        <Text style={[s.ora, soloFoto && s.oraSuFoto, { color: soloFoto ? '#FFFFFF' : item.mio ? c.primarioTesto : c.testo3 }]}>
                           {item.data ? oraBreve(item.data) : null}
                         </Text>
                         {item.mio && nonPartiti.has(item.id) ? (
@@ -1134,6 +1157,11 @@ async function scarica(server: string, a: AllegatoChat, nome: string): Promise<s
   return f.uri
 }
 
+/** Gli adesivi di WhatsApp sono file WebP; le foto arrivano in JPEG o PNG. */
+function adesivo(a: AllegatoChat): boolean {
+  return a.tipo === 'image/webp'
+}
+
 /** Icona di un file allegato secondo il tipo. */
 function iconaFile(tipo: string): keyof typeof Ionicons.glyphMap {
   if (tipo.startsWith('video/')) return 'videocam'
@@ -1193,13 +1221,18 @@ const s = StyleSheet.create({
   },
   autore: { fontSize: 13, fontWeight: '700', marginBottom: 2 },
   allegato: { fontSize: 13, marginTop: 4, fontStyle: 'italic' },
-  fotoTocco: { marginTop: 4 },
-  foto: { width: 230, height: 230, borderRadius: 14 },
+  // A filo della bolla: toglie i suoi margini interni.
+  foto: { marginHorizontal: -14 },
+  fotoInCima: { borderTopLeftRadius: 20, borderTopRightRadius: 20 },
+  fotoInFondoMia: { borderBottomLeftRadius: 20, borderBottomRightRadius: 6 },
+  fotoInFondoAltri: { borderBottomLeftRadius: 6, borderBottomRightRadius: 20 },
   file: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4, paddingHorizontal: 10, paddingVertical: 9, borderRadius: 12, maxWidth: 240 },
   fileNome: { fontSize: 14, fontWeight: '600', flexShrink: 1 },
   posizione: { flexShrink: 1 },
   apriMappa: { fontSize: 13, marginTop: 1 },
   piede: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-end', gap: 4, marginTop: 2, minHeight: 21 },
+  piedeSuFoto: { position: 'absolute', right: 8, bottom: 8, marginTop: 0, paddingHorizontal: 8, borderRadius: 11, backgroundColor: 'rgba(0,0,0,0.45)' },
+  oraSuFoto: { opacity: 1 },
   ora: { fontSize: 12, opacity: 0.8 },
   spunte: { marginRight: -3, marginVertical: -2 },
   azioni: { flexDirection: 'row', alignItems: 'center', gap: spazio.s },
