@@ -20,6 +20,11 @@ export function useLarghezzaFoto(): number {
   return Math.min(340, Math.round(useWindowDimensions().width * 0.72))
 }
 
+/** L'altezza di una foto o di un video, dentro i limiti di una bolla. */
+export function altezzaMedia(larghezza: number, rapporto: number): number {
+  return Math.round(larghezza / Math.min(PIU_LARGA, Math.max(PIU_ALTA, rapporto)))
+}
+
 type Props = {
   id: number
   uri: string
@@ -35,7 +40,7 @@ type Props = {
 export function FotoBolla({ id, uri, adesivo, mio, larghezza, stile, tocca, tieni }: Props) {
   const c = useColori()
   const [rapporto, setRapporto] = useState(proporzioni.get(id) || 1)
-  const altezza = Math.round(larghezza / Math.min(PIU_LARGA, Math.max(PIU_ALTA, rapporto)))
+  const altezza = altezzaMedia(larghezza, rapporto)
   return (
     <Pressable
       onPress={tocca}

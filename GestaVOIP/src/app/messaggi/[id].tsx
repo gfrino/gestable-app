@@ -32,6 +32,8 @@ import { StrisciaAllegati } from '../../ui/allegati/StrisciaAllegati'
 import { useAllegati } from '../../ui/allegati/useAllegati'
 import { BarraRisposta, Citazione, riassunto } from '../../ui/chat/Citazione'
 import { FotoBolla, useLarghezzaFoto } from '../../ui/chat/FotoBolla'
+import { MotoreAnteprima, type Fotografa } from '../../ui/chat/MotoreAnteprima'
+import { VideoBolla } from '../../ui/chat/VideoBolla'
 import { MenuMessaggio } from '../../ui/chat/MenuMessaggio'
 import { ScorriPerRispondere } from '../../ui/chat/ScorriPerRispondere'
 import { SchedaLink, TestoMessaggio } from '../../ui/chat/TestoMessaggio'
@@ -158,6 +160,28 @@ export default function Conversazione() {
   const [file, setFile] = useState<AllegatoChat | null>(null)
   // Un video si scarica prima sul telefono: il lettore di iOS non usa la sessione di Odoo della WebView.
   const [locale, setLocale] = useState('')
+  // Video: la pagina invisibile che ne ricava la prima immagine si monta al primo che serve.
+  const [conAnteprime, setConAnteprime] = useState(false)
+  const fotografo = useRef<Fotografa | null>(null)
+  const aspettano = useRef<((f: Fotografa) => void)[]>([])
+  const collegaFotografo = useCallback((f: Fotografa | null) => {
+    fotografo.current = f
+    if (f) {
+      aspettano.current.splice(0).forEach((va) => va(f))
+    }
+  }, [])
+  const motoreAnteprime = useCallback(
+    () =>
+      new Promise<Fotografa>((va) => {
+        if (fotografo.current) {
+          va(fotografo.current)
+        } else {
+          aspettano.current.push(va)
+          setConAnteprime(true)
+        }
+      }),
+    [],
+  )
   // Vocali: il motore (una pagina invisibile) si monta al primo ascolto o alla prima registrazione.
   const [conMotore, setConMotore] = useState(false)
   const motore = useRef<Motore>(null)
@@ -837,9 +861,9 @@ export default function Conversazione() {
               const scheda = posizione ? undefined : schede.get(item.id)
               const tieni = (y: number) => apriMenu(item, y)
               const conAutore = !item.mio && !stessoAutore && tipo !== 'chat' && !(wa && !wa.gruppo)
-              // Le foto riempiono la bolla, con il testo sotto; senza altro, l'ora sta sulla foto.
-              const immagini = item.allegati.filter((a) => a.tipo.startsWith('image/'))
-              const altriFile = item.allegati.filter((a) => !a.tipo.startsWith('image/'))
+              // Foto e video riempiono la bolla, con il testo sotto; senza altro, l'ora sta sulla foto.
+              const immagini = item.allegati.filter(eMedia)
+              const altriFile = item.allegati.filter((a) => !eMedia(a))
               const conFoto = immagini.some((a) => !adesivo(a))
               const inCima = !conAutore && !item.citato
               const soloFoto =
@@ -892,7 +916,24 @@ export default function Conversazione() {
                       {immagini.map((a, i) => {
                         const prima = i === 0
                         const ultima = i === immagini.length - 1
-                        return (
+                        const stile = [
+                          s.foto,
+                          { marginTop: prima ? (inCima ? -9 : 4) : 2, marginBottom: ultima ? (soloFoto ? -7 : 7) : 0 },
+                          prima && inCima && s.fotoInCima,
+                          ultima && soloFoto && (item.mio ? s.fotoInFondoMia : s.fotoInFondoAltri),
+                        ]
+                        return a.tipo.startsWith('video/') ? (
+                          <VideoBolla
+                            key={a.id}
+                            server={server}
+                            allegato={a}
+                            larghezza={larghezzaFoto}
+                            stile={stile}
+                            motore={motoreAnteprime}
+                            tocca={() => void apriFile(a)}
+                            tieni={tieni}
+                          />
+                        ) : (
                           <FotoBolla
                             key={a.id}
                             id={a.id}
@@ -900,12 +941,7 @@ export default function Conversazione() {
                             adesivo={adesivo(a)}
                             mio={item.mio}
                             larghezza={larghezzaFoto}
-                            stile={[
-                              s.foto,
-                              { marginTop: prima ? (inCima ? -9 : 4) : 2, marginBottom: ultima ? (soloFoto ? -7 : 7) : 0 },
-                              prima && inCima && s.fotoInCima,
-                              ultima && soloFoto && (item.mio ? s.fotoInFondoMia : s.fotoInFondoAltri),
-                            ]}
+                            stile={stile}
                             tocca={() => setFoto(a)}
                             tieni={tieni}
                           />
@@ -1093,6 +1129,7 @@ export default function Conversazione() {
         chiudi={() => setScegliContatto(false)}
         scegli={prendiContatto}
       />
+      {conAnteprime ? <MotoreAnteprima ref={collegaFotografo} server={server} /> : null}
       {conMotore ? <MotoreVocale ref={collegaMotore} server={server} evento={eventoMotore} /> : null}
       <FotoZoom uri={foto ? urlImmagineAllegato(server, foto.id, 2400) : ''} chiudi={chiudiFoto} />
       <Foglio aperto={file !== null} titolo={file?.nome || t('lavoro.chat.file')} chiudi={() => setFile(null)} fatto={t('comune.chiudi')}>
@@ -1162,9 +1199,13 @@ function adesivo(a: AllegatoChat): boolean {
   return a.tipo === 'image/webp'
 }
 
+/** Foto e video si vedono nella bolla; il resto e' un file con il suo nome. */
+function eMedia(a: AllegatoChat): boolean {
+  return a.tipo.startsWith('image/') || a.tipo.startsWith('video/')
+}
+
 /** Icona di un file allegato secondo il tipo. */
 function iconaFile(tipo: string): keyof typeof Ionicons.glyphMap {
-  if (tipo.startsWith('video/')) return 'videocam'
   if (tipo.includes('vcard')) return 'person'
   if (tipo === 'application/pdf') return 'document-text'
   return 'document-attach'
