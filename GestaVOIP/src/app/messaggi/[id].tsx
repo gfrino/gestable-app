@@ -66,6 +66,7 @@ import {
   numeroDelPartner,
   segnaLetta,
   statoWhatsapp,
+  unisciUltimi,
   type Finestra,
   type InfoWhatsapp,
   type Letture,
@@ -124,6 +125,8 @@ export default function Conversazione() {
   const finestraOra = useRef(finestra)
   const allargando = useRef(false)
   const [allarga, setAllarga] = useState(false)
+  // Il messaggio piu' vecchio della chat, quando si e' arrivati in cima: prima non c'e' altro.
+  const primo = useRef(0)
   const centrato = useRef(false)
   const [evidenza, setEvidenza] = useState(cercato)
   // Il messaggio da portare al centro: quello della ricerca o quello citato che si e' toccato.
@@ -193,6 +196,17 @@ export default function Conversazione() {
     }
   }
 
+  /** Le anteprime dei link di questi messaggi, aggiunte a quelle gia' lette. */
+  const leggiSchede = useCallback(
+    (m: MessaggioChat[]) => {
+      const conLink = m.filter((x) => haLink(x.testo) && !posizioneDaHtml(x.testo))
+      if (conLink.length) {
+        void anteprime(server, canale, conLink).then((a) => setSchede((x) => new Map([...x, ...a])))
+      }
+    },
+    [server, canale],
+  )
+
   const carica = useCallback(async () => {
     if (!server || !canale || finestra === undefined) {
       return
@@ -203,7 +217,9 @@ export default function Conversazione() {
       if (wa) {
         const st = await statoWhatsapp(server, m.filter((x) => x.mio).map((x) => x.id))
         l = st
-        setNonPartiti(st.errori)
+        // Quelli piu' vecchi, caricati scorrendo in su, tengono il loro segno.
+        const daQui = m[0]?.id || 0
+        setNonPartiti((x) => new Set([...[...x].filter((id) => id < daQui), ...st.errori]))
       } else if (conSpunte) {
         l = await letture(server, uid, canale).catch(() => null)
       }
@@ -211,13 +227,8 @@ export default function Conversazione() {
       if (finestraOra.current !== finestra) {
         return
       }
-      setMessaggi(m)
-      const conLink = m.filter((x) => haLink(x.testo) && !posizioneDaHtml(x.testo))
-      if (conLink.length) {
-        void anteprime(server, canale, conLink).then((a) => {
-          if (finestraOra.current === finestra) setSchede(a)
-        })
-      }
+      setMessaggi((x) => (finestra ? m : unisciUltimi(x, m)))
+      leggiSchede(m)
       caricato.current = true
       guasti.current = 0
       setSenzaRete(false)
@@ -240,7 +251,7 @@ export default function Conversazione() {
         setSenzaRete(true)
       }
     }
-  }, [server, uid, canale, aggiorna, conSpunte, wa, finestra])
+  }, [server, uid, canale, aggiorna, conSpunte, wa, finestra, leggiSchede])
 
   const mostra = useCallback((f: Finestra | null) => {
     finestraOra.current = f
@@ -279,6 +290,37 @@ export default function Conversazione() {
       }
     } catch {
       // Senza rete si riprova scorrendo o toccando di nuovo.
+    } finally {
+      allargando.current = false
+      setAllarga(false)
+    }
+  }
+
+  /** Scorrendo in su dagli ultimi messaggi: un altro pezzo della storia della chat. */
+  async function precedenti() {
+    const da = messaggi?.[0]?.id
+    if (!da || da === primo.current || finestra !== null || allargando.current) {
+      return
+    }
+    allargando.current = true
+    setAllarga(true)
+    try {
+      const m = await messaggiChat(server, uid, canale, null, da)
+      if (finestraOra.current !== null) {
+        return
+      }
+      if (!m.length) {
+        primo.current = da
+        return
+      }
+      setMessaggi((x) => (x?.[0]?.id === da ? [...m, ...x] : x))
+      leggiSchede(m)
+      if (wa) {
+        const { errori } = await statoWhatsapp(server, m.filter((x) => x.mio).map((x) => x.id))
+        setNonPartiti((x) => new Set([...x, ...errori]))
+      }
+    } catch {
+      // Senza rete si riprova scorrendo di nuovo.
     } finally {
       allargando.current = false
       setAllarga(false)
@@ -763,7 +805,7 @@ export default function Conversazione() {
               lista.current?.scrollToOffset({ offset: averageItemLength * index, animated: false })
               setTimeout(() => lista.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false }), 150)
             }}
-            onEndReached={finestra ? () => void altri('prima') : undefined}
+            onEndReached={() => void (finestra ? altri('prima') : precedenti())}
             onEndReachedThreshold={0.4}
             maintainVisibleContentPosition={finestra ? { minIndexForVisible: 0 } : undefined}
             // Lista rovesciata: l'intestazione e' in fondo, sotto l'ultimo messaggio mostrato.
@@ -779,6 +821,8 @@ export default function Conversazione() {
                 </Pressable>
               ) : null
             }
+            // E il piede e' in cima: gira mentre arrivano i messaggi piu' vecchi.
+            ListFooterComponent={allarga ? <ActivityIndicator color={c.primario} style={s.precedenti} /> : null}
             keyExtractor={(m) => String(m.id)}
             contentContainerStyle={s.contenuto}
             keyboardShouldPersistTaps="handled"
@@ -1161,6 +1205,7 @@ const s = StyleSheet.create({
   azioni: { flexDirection: 'row', alignItems: 'center', gap: spazio.s },
   chiama: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   successivi: { alignSelf: 'center', paddingHorizontal: 14, paddingVertical: 9, borderRadius: 16, marginTop: spazio.m },
+  precedenti: { marginVertical: spazio.m },
   successiviTesto: { fontSize: 14, fontWeight: '700' },
   ultimi: { flexDirection: 'row', alignItems: 'center', alignSelf: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 18, marginVertical: spazio.s },
   senzaRete: { flexDirection: 'row', alignItems: 'center', alignSelf: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, marginBottom: spazio.s },

@@ -6,7 +6,7 @@
 
 import Ionicons from '@expo/vector-icons/Ionicons'
 import * as Haptics from 'expo-haptics'
-import { useRouter } from 'expo-router'
+import { useNavigation } from 'expo-router'
 import { useEffect, useRef, useState } from 'react'
 import { Alert, FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
@@ -58,7 +58,7 @@ async function cercaConNumero(server: string, testo: string): Promise<Contatto[]
  * cellulare.
  */
 export default function SchedaTastierino() {
-  const router = useRouter()
+  const navigazione = useNavigation<{ jumpTo: (scheda: string) => void }>()
   const { aspetto } = useAspetto()
   const disponibili = useDisponibili()
   const prima = schedaAvvio(aspetto, disponibili)
@@ -69,15 +69,22 @@ export default function SchedaTastierino() {
   // Il tastierino resta pronto per quando lo si tocca dopo l'avvio.
   const [pronto, setPronto] = useState(!vai)
   // <Redirect> qui non basta: alla prima navigazione dell'app viene ignorato.
+  // Si cambia solo scheda (jumpTo), senza router.replace: se l'app e' stata aperta
+  // toccando una notifica, sopra le schede c'e' gia' la chat e replace la toglierebbe.
+  // Al giro dopo il montaggio: prima la barra delle schede non riceve ancora comandi.
   useEffect(() => {
     segnaAvvio()
-    if (salto.current) {
-      router.replace(`/${ROTTA[salto.current]}` as Parameters<typeof router.replace>[0])
-    }
+    const salta = setTimeout(() => {
+      if (salto.current) {
+        navigazione.jumpTo(ROTTA[salto.current])
+        salto.current = ''
+      }
+    }, 0)
     // Una volta sola, al montaggio: dopo il salto il tastierino si mostra quando lo si tocca.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setPronto(true)
-  }, [router])
+    return () => clearTimeout(salta)
+  }, [navigazione])
   return !pronto ? null : <Tastierino />
 }
 

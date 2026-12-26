@@ -351,11 +351,16 @@ export async function allargaFinestra(server: string, canale: Id, f: Finestra, v
   return { ...f, a: ids.length < quanti ? null : ids[ids.length - 1] }
 }
 
+/** Quanti messaggi alla volta: gli ultimi all'apertura, e ogni pezzo piu' vecchio scorrendo in su. */
+const PAGINA = 60
+
+/** I messaggi della finestra; senza finestra gli ultimi o, con `primaDi`, quelli subito prima di quel messaggio. */
 export async function messaggiChat(
   server: string,
   uid: number,
   canale: Id,
   finestra: Finestra | null = null,
+  primaDi: Id = 0,
 ): Promise<MessaggioChat[]> {
   const io = await mioPartner(server, uid)
   const righe = await callKw<Messaggio[]>(server, 'mail.message', 'search_read', [], {
@@ -363,10 +368,11 @@ export async function messaggiChat(
       ...dominioChat(canale),
       ...(finestra ? [['id', '>=', finestra.da]] : []),
       ...(finestra?.a ? [['id', '<=', finestra.a]] : []),
+      ...(primaDi ? [['id', '<', primaDi]] : []),
     ],
     fields: ['body', 'author_id', 'date', 'attachment_ids', 'message_type', 'parent_id'],
     order: 'id desc',
-    limit: finestra ? 1000 : 60,
+    limit: finestra ? 1000 : PAGINA,
   })
   // I messaggi citati che non sono tra questi (solo della stessa chat: altri non si mostrano).
   const citati = new Map<Id, Messaggio>(righe.map((m) => [m.id, m]))
@@ -408,6 +414,18 @@ export async function messaggiChat(
       illeggibile: segnapostoWhatsapp(m.body),
     }))
     .reverse()
+}
+
+/**
+ * Gli ultimi messaggi appena letti, con davanti quelli piu' vecchi gia' caricati
+ * scorrendo in su. Se nel frattempo ne sono arrivati cosi' tanti da lasciare un
+ * buco in mezzo, si riparte dagli ultimi (scorrendo si ricaricano gli altri).
+ */
+export function unisciUltimi(prima: MessaggioChat[] | null, ultimi: MessaggioChat[]): MessaggioChat[] {
+  if (!prima?.length || ultimi.length < PAGINA || prima[prima.length - 1].id < ultimi[0].id) {
+    return ultimi
+  }
+  return [...prima.filter((m) => m.id < ultimi[0].id), ...ultimi]
 }
 
 /**
