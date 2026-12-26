@@ -1,4 +1,3 @@
-import CoreGraphics
 import UserNotifications
 
 /// Notifiche dei messaggi con il logo del modulo da cui arrivano (WhatsApp, calendario, helpdesk...).
@@ -22,6 +21,10 @@ class NotificationService: UNNotificationServiceExtension {
       let logo = Self.logo(modulo)
     {
       contenuto.attachments = [logo]
+      // Tenendola premuta, la mostra NotificaAperta (logo piccolo a destra, non a tutta larghezza).
+      if contenuto.categoryIdentifier.isEmpty {
+        contenuto.categoryIdentifier = "gestable-modulo"
+      }
       contentHandler(contenuto)
     } else {
       contentHandler(request.content)
@@ -51,21 +54,14 @@ class NotificationService: UNNotificationServiceExtension {
     return (dati["model"] as? String).flatMap { tabella["modelli"]?[$0] }
   }
 
-  /// Le immagini sono una striscia trasparente 8:1 con il logo piccolo a destra: nella notifica chiusa si
-  /// vede solo il riquadro del logo, tenendola premuta una striscia bassa con il logo sotto l'ora
-  /// (scripts/genera-loghi-notifiche-ios.py).
+  /// Immagini quadrate, senza ritaglio: iOS rimpicciolisce prima di ritagliare, e un ritaglio esce sgranato.
   static func logo(_ modulo: String) -> UNNotificationAttachment? {
     guard let origine = Bundle.main.url(forResource: "modulo-\(modulo)", withExtension: "png") else { return nil }
     // iOS sposta il file allegato: si allega una copia.
     let copia = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
     do {
       try FileManager.default.copyItem(at: origine, to: copia)
-      let ritaglio = CGRect(x: 0.86, y: 0, width: 0.125, height: 1).dictionaryRepresentation
-      return try UNNotificationAttachment(
-        identifier: "modulo",
-        url: copia,
-        options: [UNNotificationAttachmentOptionsThumbnailClippingRectKey: ritaglio]
-      )
+      return try UNNotificationAttachment(identifier: "modulo", url: copia)
     } catch {
       return nil
     }

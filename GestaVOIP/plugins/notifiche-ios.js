@@ -1,10 +1,12 @@
 /**
- * iPhone: estensione «NotificheGestable» (Notification Service Extension), che aggiunge
- * a destra delle notifiche il logo del modulo da cui arrivano. Il codice e' in
- * ./notifiche-ios, i loghi e la tabella dei moduli in modules/gestable-nativo/loghi
- * (la stessa tabella di Android, NotificheConLogo.kt).
+ * iPhone: il logo del modulo a destra delle notifiche, con due estensioni.
+ *  - «NotificheGestable» (Notification Service Extension) allega il logo alla notifica.
+ *  - «NotificaAperta» (Notification Content Extension) lo mostra piccolo quando la notifica
+ *    si tiene premuta; senza, iOS lo metterebbe a tutta larghezza.
+ * Il codice e' in ./notifiche-ios, i loghi e la tabella dei moduli in
+ * modules/gestable-nativo/loghi (la stessa tabella di Android, NotificheConLogo.kt).
  *
- * L'estensione ha un suo identificativo e un suo profilo: EAS li crea leggendo
+ * Ogni estensione ha un suo identificativo e un suo profilo: EAS li crea leggendo
  * extra.eas.build.experimental.ios.appExtensions, che si dichiara qui sotto.
  */
 
@@ -12,14 +14,41 @@ const fs = require('fs')
 const path = require('path')
 const { withDangerousMod, withXcodeProject } = require('expo/config-plugins')
 
-const NOME = 'NotificheGestable'
-const SWIFT = path.join(__dirname, 'notifiche-ios', 'NotificationService.swift')
+const SWIFT = path.join(__dirname, 'notifiche-ios')
 const LOGHI = path.join(__dirname, '..', 'modules', 'gestable-nativo', 'loghi')
 const IOS_MINIMO = '16.4'
 
 const immagini = () => fs.readdirSync(path.join(LOGHI, 'ios')).filter((f) => f.endsWith('.png')).sort()
 
-const INFO = `<?xml version="1.0" encoding="UTF-8"?>
+const ESTENSIONI = [
+  {
+    nome: 'NotificheGestable',
+    suffisso: 'notifiche',
+    swift: 'NotificationService.swift',
+    punto: 'com.apple.usernotifications.service',
+    classe: 'NotificationService',
+    risorse: () => ['moduli.json', ...immagini()],
+  },
+  {
+    nome: 'NotificaAperta',
+    suffisso: 'notifica-aperta',
+    swift: 'NotificaAperta.swift',
+    punto: 'com.apple.usernotifications.content-extension',
+    classe: 'NotificaAperta',
+    // La categoria la mette NotificationService.swift.
+    attributi: `
+    <key>NSExtensionAttributes</key>
+    <dict>
+      <key>UNNotificationExtensionCategory</key>
+      <string>gestable-modulo</string>
+      <key>UNNotificationExtensionInitialContentSizeRatio</key>
+      <real>0.13</real>
+    </dict>`,
+    risorse: () => [],
+  },
+]
+
+const info = ({ punto, classe, attributi = '' }) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -42,37 +71,38 @@ const INFO = `<?xml version="1.0" encoding="UTF-8"?>
   <key>CFBundleVersion</key>
   <string>$(CURRENT_PROJECT_VERSION)</string>
   <key>NSExtension</key>
-  <dict>
+  <dict>${attributi}
     <key>NSExtensionPointIdentifier</key>
-    <string>com.apple.usernotifications.service</string>
+    <string>${punto}</string>
     <key>NSExtensionPrincipalClass</key>
-    <string>$(PRODUCT_MODULE_NAME).NotificationService</string>
+    <string>$(PRODUCT_MODULE_NAME).${classe}</string>
   </dict>
 </dict>
 </plist>
 `
 
-function conFile(config) {
+function conFile(config, estensione) {
   return withDangerousMod(config, [
     'ios',
     async (cfg) => {
-      const cartella = path.join(cfg.modRequest.platformProjectRoot, NOME)
+      const { nome, swift, risorse } = estensione
+      const cartella = path.join(cfg.modRequest.platformProjectRoot, nome)
       await fs.promises.mkdir(cartella, { recursive: true })
-      await fs.promises.writeFile(path.join(cartella, `${NOME}-Info.plist`), INFO)
-      await fs.promises.copyFile(SWIFT, path.join(cartella, 'NotificationService.swift'))
-      await fs.promises.copyFile(path.join(LOGHI, 'moduli.json'), path.join(cartella, 'moduli.json'))
-      for (const file of immagini()) {
-        await fs.promises.copyFile(path.join(LOGHI, 'ios', file), path.join(cartella, file))
+      await fs.promises.writeFile(path.join(cartella, `${nome}-Info.plist`), info(estensione))
+      await fs.promises.copyFile(path.join(SWIFT, swift), path.join(cartella, swift))
+      for (const file of risorse()) {
+        const origine = file.endsWith('.png') ? path.join(LOGHI, 'ios', file) : path.join(LOGHI, file)
+        await fs.promises.copyFile(origine, path.join(cartella, file))
       }
       return cfg
     },
   ])
 }
 
-function conTarget(config, identificativo) {
+function conTarget(config, { nome, swift, risorse }, identificativo) {
   return withXcodeProject(config, (cfg) => {
     const progetto = cfg.modResults
-    if (progetto.pbxTargetByName(NOME) || progetto.pbxTargetByName(`"${NOME}"`)) {
+    if (progetto.pbxTargetByName(nome) || progetto.pbxTargetByName(`"${nome}"`)) {
       return cfg
     }
     // Senza queste sezioni la libreria xcode non collega la dipendenza dell'app dall'estensione.
@@ -80,16 +110,15 @@ function conTarget(config, identificativo) {
     oggetti.PBXTargetDependency = oggetti.PBXTargetDependency || {}
     oggetti.PBXContainerItemProxy = oggetti.PBXContainerItemProxy || {}
 
-    const risorse = ['moduli.json', ...immagini()]
-    const gruppo = progetto.addPbxGroup([`${NOME}-Info.plist`], NOME, NOME)
+    const gruppo = progetto.addPbxGroup([`${nome}-Info.plist`], nome, nome)
     progetto.addToPbxGroup(gruppo.uuid, progetto.getFirstProject().firstProject.mainGroup)
 
-    const target = progetto.addTarget(NOME, 'app_extension', NOME, identificativo)
+    const target = progetto.addTarget(nome, 'app_extension', nome, identificativo)
     progetto.addBuildPhase([], 'PBXSourcesBuildPhase', 'Sources', target.uuid)
     progetto.addBuildPhase([], 'PBXFrameworksBuildPhase', 'Frameworks', target.uuid)
     progetto.addBuildPhase([], 'PBXResourcesBuildPhase', 'Resources', target.uuid)
-    progetto.addSourceFile('NotificationService.swift', { target: target.uuid }, gruppo.uuid)
-    for (const file of risorse) {
+    progetto.addSourceFile(swift, { target: target.uuid }, gruppo.uuid)
+    for (const file of risorse()) {
       const f = progetto.addFile(file, gruppo.uuid, {
         target: target.uuid,
         lastKnownFileType: file.endsWith('.png') ? 'image.png' : 'text.json',
@@ -120,9 +149,14 @@ function conTarget(config, identificativo) {
 }
 
 module.exports = function notificheIos(config) {
-  const identificativo = `${config.ios.bundleIdentifier}.notifiche`
+  const estensioni = ESTENSIONI.map((e) => ({
+    ...e,
+    identificativo: `${config.ios.bundleIdentifier}.${e.suffisso}`,
+  }))
   const eas = (config.extra = config.extra || {}).eas || {}
-  const estensioni = eas.build?.experimental?.ios?.appExtensions || []
+  const altre = (eas.build?.experimental?.ios?.appExtensions || []).filter(
+    (a) => !estensioni.some((e) => e.nome === a.targetName),
+  )
   config.extra.eas = {
     ...eas,
     build: {
@@ -132,12 +166,12 @@ module.exports = function notificheIos(config) {
         ios: {
           ...eas.build?.experimental?.ios,
           appExtensions: [
-            ...estensioni.filter((e) => e.targetName !== NOME),
-            { targetName: NOME, bundleIdentifier: identificativo },
+            ...altre,
+            ...estensioni.map((e) => ({ targetName: e.nome, bundleIdentifier: e.identificativo })),
           ],
         },
       },
     },
   }
-  return conTarget(conFile(config), identificativo)
+  return estensioni.reduce((cfg, e) => conTarget(conFile(cfg, e), e, e.identificativo), config)
 }
