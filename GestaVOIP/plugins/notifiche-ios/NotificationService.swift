@@ -1,3 +1,4 @@
+import CoreGraphics
 import UserNotifications
 
 /// Notifiche dei messaggi con il logo del modulo da cui arrivano (WhatsApp, calendario, helpdesk...).
