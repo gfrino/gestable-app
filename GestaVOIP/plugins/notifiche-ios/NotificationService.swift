@@ -51,15 +51,16 @@ class NotificationService: UNNotificationServiceExtension {
     return (dati["model"] as? String).flatMap { tabella["modelli"]?[$0] }
   }
 
-  /// Le immagini sono una fascia larga con il logo al centro: a destra della notifica si vede solo
-  /// il quadrato centrale, tenendola premuta una fascia bassa invece di un logo enorme.
+  /// Le immagini sono una striscia trasparente 8:1 con il logo al centro, piccolo: a destra della notifica
+  /// si vede solo il quadrato centrale, tenendola premuta una striscia bassa invece di un logo enorme
+  /// (scripts/genera-loghi-notifiche-ios.py).
   static func logo(_ modulo: String) -> UNNotificationAttachment? {
     guard let origine = Bundle.main.url(forResource: "modulo-\(modulo)", withExtension: "png") else { return nil }
     // iOS sposta il file allegato: si allega una copia.
     let copia = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
     do {
       try FileManager.default.copyItem(at: origine, to: copia)
-      let ritaglio = CGRect(x: 0.375, y: 0, width: 0.25, height: 1).dictionaryRepresentation
+      let ritaglio = CGRect(x: 0.4375, y: 0, width: 0.125, height: 1).dictionaryRepresentation
       return try UNNotificationAttachment(
         identifier: "modulo",
         url: copia,
