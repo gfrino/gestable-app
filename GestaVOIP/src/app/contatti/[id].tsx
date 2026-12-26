@@ -15,7 +15,7 @@ import { Alert, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, 
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { t } from '../../i18n'
 import { APP, conHelpdesk, menuSalvato } from '../../odoo/capacita'
-import { creaFiglio, nomeScelta, schedaCompleta, type Completa } from '../../odoo/contatti'
+import { creaFiglio, nomeScelta, opzioniCampo, salvaContatto, schedaCompleta, type Completa } from '../../odoo/contatti'
 import { riepilogo, type Riepilogo } from '../../odoo/fatturazione'
 import { apertiCliente } from '../../odoo/helpdesk'
 import { apriWhatsappContatto, percorsoRecord, urlAvatar } from '../../odoo/lavoro'
@@ -32,6 +32,7 @@ import { ModuloContatto } from '../../ui/contatti/ModuloContatto'
 import { Foglio } from '../../ui/Foglio'
 import { Pulsante } from '../../ui/Pulsante'
 import { Registro } from '../../ui/Registro'
+import { SceltaRicerca, type Opzione } from '../../ui/SceltaRicerca'
 import { Testata } from '../../ui/Testata'
 import { raggio, spazio, useColori } from '../../ui/tema'
 import { useApp } from '../../voip/Contesto'
@@ -53,6 +54,7 @@ export default function SchedaContattoSchermata() {
   const [tipoFiglio, setTipoFiglio] = useState('contact')
   const [nomeFiglio, setNomeFiglio] = useState('')
   const [occupato, setOccupato] = useState(false)
+  const [collega, setCollega] = useState(false)
   // Arrivano dopo la scheda, per non farla aspettare.
   const [aperto, setAperto] = useState<Riepilogo | null>(null)
   const [ticket, setTicket] = useState<number | null>(null)
@@ -106,6 +108,19 @@ export default function SchedaContattoSchermata() {
       await segui(server, uid, MODELLO, k.id, nuovo)
     } catch (e) {
       setK({ ...k })
+      Alert.alert(t('schede.contattoNonSalvato'), e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  async function collegaAzienda(o: Opzione | null) {
+    setCollega(false)
+    if (!k || !o) {
+      return
+    }
+    try {
+      await salvaContatto(server, k.id, { parent_id: { id: o.id, nome: o.nome } })
+      await carica()
+    } catch (e) {
       Alert.alert(t('schede.contattoNonSalvato'), e instanceof Error ? e.message : String(e))
     }
   }
@@ -256,23 +271,39 @@ export default function SchedaContattoSchermata() {
                 {[v.title?.nome, funzione].filter(Boolean).join(' · ')}
               </Text>
             ) : null}
-            {v.parent_id ? (
-              <Pressable
-                onPress={() => router.push({ pathname: '/contatti/[id]', params: { id: String(v.parent_id?.id) } })}
-                style={[s.azienda, { backgroundColor: c.primarioTenue }]}
-                accessibilityRole="link"
-              >
-                <Ionicons name="business" size={14} color={c.primario} />
-                <Text style={[s.aziendaTesto, { color: c.primario }]} numberOfLines={1}>
-                  {v.parent_id.nome}
-                </Text>
-              </Pressable>
-            ) : null}
             {v.parent_id && v.type && v.type !== 'contact' ? (
               <Text style={[s.funzione, { color: c.testo3 }]}>{nomeScelta(k.campi.type, v.type)}</Text>
             ) : null}
           </View>
         </View>
+
+        {/* L'azienda del contatto, da aprire; se manca si collega da qui. */}
+        {v.parent_id ? (
+          <Pressable
+            onPress={() => router.push({ pathname: '/contatti/[id]', params: { id: String(v.parent_id?.id) } })}
+            style={({ pressed }) => [s.azienda, { backgroundColor: pressed ? c.superficie2 : c.superficie, borderColor: c.bordo }]}
+            accessibilityRole="button"
+            accessibilityLabel={`${t('schede.azienda')}, ${v.parent_id.nome}`}
+          >
+            <Avatar url={urlAvatar(server, MODELLO, v.parent_id.id)} nome={v.parent_id.nome} icona="business" logo lato={40} />
+            <View style={{ flex: 1 }}>
+              <Text style={[s.voceEtichetta, { color: c.testo2 }]}>{t('schede.azienda')}</Text>
+              <Text style={[s.aziendaNome, { color: c.testo }]} numberOfLines={2}>
+                {v.parent_id.nome}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={c.testo3} />
+          </Pressable>
+        ) : !azienda && ha('parent_id') ? (
+          <Pressable
+            onPress={() => setCollega(true)}
+            style={({ pressed }) => [s.collega, { backgroundColor: pressed ? c.superficie2 : 'transparent', borderColor: c.testo3 }]}
+            accessibilityRole="button"
+          >
+            <Ionicons name="business-outline" size={18} color={c.primario} />
+            <Text style={[s.collegaTesto, { color: c.primario }]}>{t('schede.collegaAzienda')}</Text>
+          </Pressable>
+        ) : null}
 
         <View style={s.azioni}>
           {azioni.map((a) => (
@@ -393,6 +424,15 @@ export default function SchedaContattoSchermata() {
         <Pulsante testo={t('schede.apriInOdoo')} variante="tenue" icona="arrow-forward-circle" onPress={apriInOdoo} />
       </ScrollView>
 
+      <SceltaRicerca
+        aperto={collega}
+        titolo={t('schede.collegaAzienda')}
+        cerca={(q) => opzioniCampo(server, 'parent_id', q, {})}
+        scelti={[]}
+        chiudi={() => setCollega(false)}
+        scegli={(o) => void collegaAzienda(o)}
+      />
+
       <ModuloContatto
         key={modifica ? 'aperto' : 'chiuso'}
         aperto={modifica}
@@ -466,8 +506,10 @@ const s = StyleSheet.create({
   eroeTesto: { flex: 1, alignItems: 'flex-start', gap: 4 },
   nome: { fontSize: 26, fontWeight: '800', letterSpacing: -0.3, alignSelf: 'stretch', textAlign: 'left' },
   funzione: { fontSize: 15 },
-  azienda: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, maxWidth: '100%' },
-  aziendaTesto: { fontSize: 14, fontWeight: '700' },
+  azienda: { flexDirection: 'row', alignItems: 'center', gap: spazio.m, padding: spazio.m, borderRadius: raggio.l, borderWidth: 1 },
+  aziendaNome: { fontSize: 16, fontWeight: '700', marginTop: 1 },
+  collega: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spazio.s, minHeight: 44, borderRadius: raggio.l, borderWidth: 1, borderStyle: 'dashed' },
+  collegaTesto: { fontSize: 15, fontWeight: '600' },
   azioni: { flexDirection: 'row', gap: spazio.s },
   azione: { flex: 1, alignItems: 'center', gap: 4, paddingVertical: 12, borderRadius: raggio.l, borderWidth: 1 },
   azioneTesto: { fontSize: 12, fontWeight: '600' },
