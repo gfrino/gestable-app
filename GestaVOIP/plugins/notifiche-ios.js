@@ -45,6 +45,9 @@ const ESTENSIONI = [
       <real>0.13</real>
     </dict>`,
     risorse: () => [],
+    // Va collegata a mano: il codice ne usa solo il protocollo, quindi il linker la scarterebbe e iOS
+    // non riuscirebbe ad aprire l'estensione (notifica aperta con la fascia vuota).
+    librerie: ['UserNotificationsUI'],
   },
 ]
 
@@ -99,7 +102,7 @@ function conFile(config, estensione) {
   ])
 }
 
-function conTarget(config, { nome, swift, risorse }, identificativo) {
+function conTarget(config, { nome, swift, risorse, librerie = [] }, identificativo) {
   return withXcodeProject(config, (cfg) => {
     const progetto = cfg.modResults
     if (progetto.pbxTargetByName(nome) || progetto.pbxTargetByName(`"${nome}"`)) {
@@ -142,6 +145,9 @@ function conTarget(config, { nome, swift, risorse }, identificativo) {
         MARKETING_VERSION: `"${cfg.version || '1.0'}"`,
         SWIFT_VERSION: '5.0',
         TARGETED_DEVICE_FAMILY: '"1"',
+        ...(librerie.length && {
+          OTHER_LDFLAGS: `"$(inherited) ${librerie.map((l) => `-framework ${l}`).join(' ')}"`,
+        }),
       })
     }
     return cfg
