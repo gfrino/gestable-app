@@ -46,7 +46,7 @@ module.exports = {
     slug: 'gestavoip',
     owner: 'ticinoweb',
     scheme: 'gestavoip',
-    version: '2.3.1',
+    version: '2.3.2',
     orientation: 'portrait',
 
     // Aggiornamenti OTA (EAS Update): il JavaScript nuovo arriva senza una
@@ -66,7 +66,7 @@ module.exports = {
 
     ios: {
       bundleIdentifier: IDENTIFICATIVO,
-      buildNumber: '28',
+      buildNumber: '29',
       // La «G» di GestABLE: chiara, scura (sfondo del sistema) e tinta.
       icon: {
         light: './assets/icona-gestable.png',
@@ -97,7 +97,7 @@ module.exports = {
 
     android: {
       package: IDENTIFICATIVO,
-      versionCode: 11,
+      versionCode: 12,
       ...(firebaseAndroid ? { googleServicesFile: fileAndroid } : {}),
       adaptiveIcon: {
         backgroundColor: '#FFFFFF',
@@ -186,6 +186,8 @@ module.exports = {
       // iPhone: notifiche dei messaggi (modulo tw_gestable_mobile). Android: notifiche
       // di chiamata (Expo, solo dati, task src/voip/compitoChiamata.ts).
       ['expo-notifications', { mode: APS }],
+      // iPhone: il logo del modulo (WhatsApp, calendario...) a destra della notifica.
+      './plugins/notifiche-ios',
       // Avvio: la «G» al centro; in app si ingrandisce fino a scoprire la prima schermata (ui/Apertura.tsx).
       [
         'expo-splash-screen',
